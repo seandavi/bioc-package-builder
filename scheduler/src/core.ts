@@ -12,11 +12,9 @@ import {
 import { migrate, type Sql, type Value } from "./schema.ts";
 import { NoSuchRepository, isPackageName, parseBranchHeads, parseFeed, parseManifest, parsePredictions, type Predictions, parseVersions } from "./sources.ts";
 
-export const REPO = "seandavi/bioc-package-builder";
 const WORKFLOW = "build-package.yml";
 /** The ref every build is dispatched on; the registry takes builds from no other. */
 const REF = "main";
-const API = `https://api.github.com/repos/${REPO}/actions`;
 const GIT = "https://git.bioconductor.org/packages";
 const FEEDS: Record<Stream, string> = {
   devel: "https://bioconductor.org/developers/rss-feeds/gitlog.xml",
@@ -30,7 +28,7 @@ const REBUILDS = "https://registry.bioconductor.org/api/v1/rebuilds";
 
 const LOG_WORKFLOW = "api-impact-log.yml";
 /** Packages that a new version of a dependency probably broke, by api-impact-log.yml: the README's "The log". */
-const PREDICTED = "https://raw.githubusercontent.com/seandavi/bioc-package-builder/evidence/rebuilds";
+const predictedUrl = (repo: string, version: string) => `https://raw.githubusercontent.com/${repo}/evidence/rebuilds/${version}.json`;
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -94,6 +92,8 @@ export interface Deps {
   now: () => number;
   /** scheduler/skip-list.json: packages that are watched and never built. Every other one in the manifest is. */
   skipList: string[];
+  /** GITHUB_REPO in wrangler.jsonc: the builder's repository, owner/name. */
+  repo: string;
   githubToken?: string | undefined;
   /** Something a dashboard shows has changed. */
   changed?: () => void;
@@ -200,6 +200,7 @@ export class SchedulerCore {
   private lock: Promise<unknown> = Promise.resolve();
 
   constructor(deps: Deps) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(deps.repo)) throw new Error("GITHUB_REPO is not owner/name");
     this.deps = deps;
     this.sql = deps.sql;
     this.skipList = new Set(deps.skipList);
@@ -367,7 +368,7 @@ export class SchedulerCore {
 
   private async branchHeads(pkg: string): Promise<Map<string, string>> {
     const res = await this.deps.fetch(`${GIT}/${pkg}/info/refs?service=git-upload-pack`, {
-      headers: { "user-agent": `bioc-scheduler (+https://github.com/${REPO})` },
+      headers: { "user-agent": `bioc-scheduler (+https://github.com/${this.deps.repo})` },
       signal: AbortSignal.timeout(20 * SECOND),
     });
     if (!res.ok) throw new Error(`git.bioconductor.org answered ${res.status} for ${pkg}`);
@@ -658,7 +659,7 @@ export class SchedulerCore {
     if (settings.mode !== "live") return;
     const failures: string[] = [];
     for (const stream of STREAMS) {
-      const url = `${PREDICTED}/${settings.versions[stream]}.json`;
+      const url = predictedUrl(this.deps.repo, settings.versions[stream]);
       try {
         const res = await this.deps.fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30 * SECOND) });
         if (!res.ok && res.status !== 404) throw new Error(`${url} answered ${res.status}`);
@@ -852,7 +853,7 @@ export class SchedulerCore {
   private async github(path: string, init: RequestInit = {}, timeout = 20 * SECOND): Promise<Response> {
     const hold = this.hold();
     if (hold) throw new Error(hold.message);
-    const res = await this.deps.fetch(`${API}${path}`, {
+    const res = await this.deps.fetch(`https://api.github.com/repos/${this.deps.repo}/actions${path}`, {
       ...init,
       headers: {
         accept: "application/vnd.github+json",
@@ -1240,6 +1241,7 @@ export class SchedulerCore {
     const same = (a: Attempt) => (b: Attempt) => b.package === a.package && b.branch === a.branch;
     return {
       status: {
+        repo: this.deps.repo,
         mode: settings.mode, paused: settings.paused, max_active: settings.max_active,
         streams: STREAMS.map((s) => ({ stream: s, branch: this.branch(s, settings), version: settings.versions[s], epoch: settings.epoch[s] })),
         feed: STREAMS.map((s) => {

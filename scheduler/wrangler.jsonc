@@ -15,6 +15,8 @@
     { "name": "PUBLIC_LIMIT", "namespace_id": "110021", "simple": { "limit": 60, "period": 60 } },
     { "name": "TOTAL_LIMIT", "namespace_id": "110022", "simple": { "limit": 600, "period": 60 } }
   ],
+  // The builder's repository, owner/name: where builds are started and followed. README, "Moving the builder".
+  "vars": { "GITHUB_REPO": "seandavi/bioc-package-builder" },
   // Only a watchdog: it makes the object set its alarm again.
   "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true }

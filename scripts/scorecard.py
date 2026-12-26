@@ -36,7 +36,7 @@ import resolve
 
 HISTORY = "https://registry.bioconductor.org/data/history/package_changes.parquet"
 LOGS = "https://registry.bioconductor.org/raw/logs/{}"
-REPO = "repos/seandavi/bioc-package-builder"
+REPO = "repos/" + os.environ.get("GITHUB_REPOSITORY", "seandavi/bioc-package-builder")  # Actions sets it
 # Before this our builder built a few packages, by hand and late: their times say nothing.
 EVERY_PACKAGE_SINCE = datetime.datetime(2026, 12, 23, tzinfo=datetime.UTC)
 WINDOW = datetime.timedelta(days=14)
