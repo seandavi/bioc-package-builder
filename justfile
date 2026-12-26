@@ -25,3 +25,4 @@ test:
     python3 scripts/test_outputs.py
     python3 scripts/test_push.py
     uv run scripts/test_api_impact.py
+    uv run --with duckdb --no-project scripts/test_scorecard.py

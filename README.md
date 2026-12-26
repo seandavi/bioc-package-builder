@@ -259,6 +259,10 @@ depends on: among the registry's candidates, and on CRAN (`origin`). It compares
   `internal`). The [scheduler](scheduler/README.md) builds each once for that version, 20 a day at most, so that a prediction is tested and a break is
   seen now and not at the package's next commit. CRAN's are only logged ([#37](https://github.com/seandavi/bioc-package-builder/issues/37)).
 - It holds no outcomes. Those are in the registry, which keeps the build records of every builder.
+- **On the 15th, `api-impact-score.yml` judges the month before** and writes `scores/<year>-<month>.md` and `.json` to that branch: right, false
+  alarm, missed and not tested, who showed each break first, and our builds against r-universe's for the same commits. The
+  [rules](https://github.com/seandavi/bioc-infrastructure/tree/main/notes/records/evidence/change-impact#how-to-judge-the-predictions) were fixed beforehand. A month is scored once.
+  At a Bioconductor release, add the new devel version to `DEVEL` in `scripts/scorecard.py`; it refuses to run until then.
 - A run stops after 20 minutes; what is left waits for the next one. After a Bioconductor release that takes many runs.
 
 The job that reads package source has a read-only token. A second one, which reads none, checks that it got JSON and commits it.
