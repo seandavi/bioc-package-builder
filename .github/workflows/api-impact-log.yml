@@ -67,7 +67,8 @@ jobs:
           mkdir -p seen predictions rebuilds
           for f in "$new"/seen/*.json; do
             [[ "$(basename "$f")" =~ ^(cran-)?[0-9]+\.[0-9]+\.json$ ]]
-            jq -e 'type == "object" and length > 0 and all(type == "string")' "$f" > /dev/null
+            least=1000; [[ "$f" == */cran-* ]] && least=0
+            jq -e --argjson least "$least" 'type == "object" and length > $least and all(type == "string")' "$f" > /dev/null
             cp "$f" seen/
           done
           for f in "$new"/rebuilds/*.json; do

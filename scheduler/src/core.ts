@@ -333,13 +333,13 @@ export class SchedulerCore {
 
   /** Bound the history, by age and by count. The keys that prevent repeated builds stay. */
   private prune(now: number) {
-    const keep = (table: string, rows: number, at: string, where = "1") => {
-      this.sql(`DELETE FROM ${table} WHERE ${where} AND (${at} < ? OR rowid NOT IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY ${at} DESC LIMIT ?))`, now - KEEP, rows);
+    const keep = (table: string, rows: number, at: string, where = "1", but = "1") => {
+      this.sql(`DELETE FROM ${table} WHERE ${where} AND ${but} AND (${at} < ? OR rowid NOT IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY ${at} DESC LIMIT ?))`, now - KEEP, rows);
     };
     keep("decisions", KEEP_ROWS.decisions, "at");
     keep("commits", KEEP_ROWS.commits, "first_at");
     // What was sent lately stays, however many rows there are: it is what limits the builds for predictions.
-    keep("attempts", KEEP_ROWS.attempts, "queued_at", `state IN ('finished', 'superseded') AND coalesce(dispatched_at, 0) < ${now - PREDICTED_FOR}`);
+    keep("attempts", KEEP_ROWS.attempts, "queued_at", "state IN ('finished', 'superseded')", `coalesce(dispatched_at, 0) < ${now - PREDICTED_FOR}`);
     // Jobs go with their attempt. One whose run was never ours is kept for two days, in case the run's own event is late.
     const orphan = "run_id NOT IN (SELECT run_id FROM attempts WHERE run_id IS NOT NULL)";
     this.sql(`DELETE FROM jobs WHERE ${orphan} AND seen_at < ?`, now - 2 * DAY);
