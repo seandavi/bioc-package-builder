@@ -7,7 +7,7 @@
 
 Usage: uv run --locked scripts/scorecard.py EVIDENCE MONTH OUT
   EVIDENCE  a checkout of the branch `evidence`
-  MONTH     YYYY-MM; over for 14 days or more, or some outcomes are not in yet
+  MONTH     YYYY-MM, over for 14 days or more. Before that some outcomes are not in: refused, unless TRIAL is set
   OUT       directory for MONTH.json and MONTH.md
 
 The rules were fixed before there were any predictions: "How to judge the predictions" in bioc-infrastructure,
@@ -20,6 +20,7 @@ import collections
 import datetime
 import functools
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -36,6 +37,8 @@ import resolve
 HISTORY = "https://registry.bioconductor.org/data/history/package_changes.parquet"
 LOGS = "https://registry.bioconductor.org/raw/logs/{}"
 REPO = "repos/seandavi/bioc-package-builder"
+# Before this our builder built a few packages, by hand and late: their times say nothing.
+EVERY_PACKAGE_SINCE = datetime.datetime(2026, 12, 23, tzinfo=datetime.UTC)
 WINDOW = datetime.timedelta(days=14)
 BEFORE = datetime.timedelta(days=60)  # how far back a package's last build is looked for in ours
 FLAGGED = ("import", "use", "internal")
@@ -251,7 +254,7 @@ def report(month, s):
            "Ours builds what is flagged on purpose, so it is expected to see more of those.", "",
            "## The same commit", "",
            f"{c['commits']} commits of the month were built by both. Median minutes from commit to finished build, for {c['timed']}: ours {c['ours_median_minutes']}, r-universe {c['r_universe_median_minutes']}. Ours was first for {c['ours_first']}.", "",
-           "Commit dates can be earlier than the push. r-universe's times are those of its records.", "",
+           "Only commits since our builder builds every package (2026-12-23). Commit dates can be earlier than the push. r-universe's times are those of its records.", "",
            f"The source package or Linux checks ended differently for {len(c['differ'])}. Whose fault each was needs a person:", ""]
     out += [f"- {r['package']} {r['bioc_version']} `{r['commit'][:8]}`: ours {'good' if r['ours_ok'] else 'failed'}, r-universe {'good' if r['r_universe_ok'] else 'failed'}" for r in c["differ"]]
     if s["cases"]:
@@ -266,8 +269,8 @@ def main(evidence, month, out):
         raise SystemExit(f"{month!r} is not a month")
     start = when(f"{month}-01T00:00:00+00:00")
     end = (start + datetime.timedelta(days=32)).replace(day=1)
-    if datetime.datetime.now(datetime.UTC) < end + WINDOW:
-        print(f"::warning::{month} ended less than 14 days ago: some outcomes are not in yet")
+    if datetime.datetime.now(datetime.UTC) < end + WINDOW and not os.environ.get("TRIAL"):
+        raise SystemExit(f"{month} ended less than 14 days ago: some outcomes are not in yet")
     file = Path(evidence) / "predictions" / f"{month}.ndjson"
     lines = [json.loads(x) for x in file.read_text().splitlines()] if file.exists() else []
     with tempfile.TemporaryDirectory() as tmp:
@@ -276,7 +279,7 @@ def main(evidence, month, out):
         theirs, commits = r_universe(parquet, start - 3 * BEFORE)
     until = min(end + WINDOW, datetime.datetime.now(datetime.UTC))
     builds = sorted(theirs + ours(start - BEFORE, until), key=lambda b: b.at)
-    result = {"schema": 1, "month": month, **score(lines, builds), "same_commits": same_commits(builds, commits, start, end)}
+    result = {"schema": 1, "month": month, **score(lines, builds), "same_commits": same_commits(builds, commits, max(start, EVERY_PACKAGE_SINCE), end)}
     Path(out).mkdir(parents=True, exist_ok=True)
     (Path(out) / f"{month}.json").write_text(json.dumps(result, indent=1) + "\n")
     (Path(out) / f"{month}.md").write_text(report(month, result))
