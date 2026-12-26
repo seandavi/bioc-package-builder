@@ -1,5 +1,5 @@
 # Every hour, predict what each new version among the registry's candidates breaks, and add it to the branch `evidence`,
-# before the builds tell. README, "The log". Starts no builds.
+# before the builds tell. README, "The log". The scheduler builds some of the packages it lists in rebuilds/.
 name: API impact log
 
 on:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   predict:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -33,7 +33,19 @@ jobs:
           enable-cache: false
       - env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: uv run --locked scripts/api_impact.py log evidence/seen out
+        run: |
+          uv run --locked scripts/api_impact.py log evidence out
+          git -C evidence rev-parse HEAD > out/base
+      # CRAN in the time that is left, all of it or nothing: what fails here is compared in the next run.
+      - env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if timeout 25m uv run --locked scripts/api_impact.py log evidence cran-out cran; then
+            cat cran-out/new.ndjson >> out/new.ndjson
+            cp cran-out/seen/*.json out/seen/
+          else
+            echo "::warning::CRAN's packages were not compared"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: log
@@ -59,16 +71,24 @@ jobs:
       - shell: bash
         run: |
           new="$RUNNER_TEMP/log"
+          # What was predicted continues this commit. If the branch has moved, as when only this job is run again later, it is stale.
+          if [ "$(cat "$new/base")" != "$(git rev-parse HEAD)" ]; then echo "::error::The branch has moved. Run the whole workflow again."; exit 1; fi
           jq -es 'all(type == "object" and has("at") and has("package"))' "$new/new.ndjson"
-          mkdir -p seen predictions
-          for f in "$new"/[0-9]*.json; do
-            [[ "$(basename "$f")" =~ ^[0-9]+\.[0-9]+\.json$ ]]
-            jq -e 'type == "object" and length > 1000 and all(type == "string")' "$f" > /dev/null
+          mkdir -p seen predictions rebuilds
+          for f in "$new"/seen/*.json; do
+            [[ "$(basename "$f")" =~ ^(cran-)?[0-9]+\.[0-9]+\.json$ ]]
+            least=1000; [[ "$f" == */cran-* ]] && least=0
+            jq -e --argjson least "$least" 'type == "object" and length > $least and all(type == "string")' "$f" > /dev/null
             cp "$f" seen/
+          done
+          for f in "$new"/rebuilds/*.json; do
+            [[ "$(basename "$f")" =~ ^[0-9]+\.[0-9]+\.json$ ]]
+            jq -e '.builds | type == "array" and all((.package, .at, .because.package, .because.version) | type == "string")' "$f" > /dev/null
+            cp "$f" rebuilds/
           done
           month="predictions/$(date -u +%Y-%m).ndjson"
           cat "$new/new.ndjson" >> "$month"
-          git add seen predictions
+          git add seen predictions rebuilds
           if git diff --cached --quiet; then echo "Nothing new"; exit; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

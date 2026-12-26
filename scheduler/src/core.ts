@@ -10,7 +10,7 @@ import {
   type GithubJob, type Job, type Mode, type Reason, type Stream, type Verdict,
 } from "./decide.ts";
 import { migrate, type Sql, type Value } from "./schema.ts";
-import { NoSuchRepository, isPackageName, parseBranchHeads, parseFeed, parseManifest, parseVersions } from "./sources.ts";
+import { NoSuchRepository, isPackageName, parseBranchHeads, parseFeed, parseManifest, parsePredictions, type Predictions, parseVersions } from "./sources.ts";
 
 export const REPO = "seandavi/bioc-package-builder";
 const WORKFLOW = "build-package.yml";
@@ -27,6 +27,9 @@ const CONFIG_URL = "https://bioconductor.org/config.yaml";
 const REGISTRY = "https://registry.bioconductor.org/v1/builds";
 /** Failed builds with a direct dependency that has a new version since; the registry only says so (ADR 0021). */
 const REBUILDS = "https://registry.bioconductor.org/api/v1/rebuilds";
+
+/** Packages that a new version of a dependency probably broke, by api-impact-log.yml: the README's "The log". */
+const PREDICTED = "https://raw.githubusercontent.com/seandavi/bioc-package-builder/evidence/rebuilds";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -53,6 +56,12 @@ const FEED_MISS_AFTER = HOUR;
 const REBUILDS_EVERY = 5 * MINUTE;
 /** Most builds of one commit for its dependencies' sake: a bound in case they never stop changing. */
 export const REBUILDS_PER_COMMIT = 5;
+
+/** Most builds started in 24 hours because of a prediction. The rest of the list waits, for as long as the log keeps it there. */
+export const PREDICTED_PER_DAY = 20;
+/** The log lists a prediction for 7 days. One older than this is from a list that is no longer brought up to date. */
+const PREDICTED_FOR = 8 * DAY;
+const NOT_PREDICTED = "no longer predicted to be broken, or built since";
 
 /** By hand first, then new commits, then what repeats a commit (a dependency's new version, a new epoch); oldest first in each. */
 const QUEUE_ORDER = "reason <> 'manual', reason <> 'commit', queued_at";
@@ -145,7 +154,7 @@ export interface GithubRun {
 }
 
 /** What found a commit. dispatch: the look at the branch just before a build is sent. */
-type Signal = "feed" | "sweep" | "manual" | "dispatch" | "registry";
+type Signal = "feed" | "sweep" | "manual" | "dispatch" | "registry" | "prediction";
 type Wanted = Pick<Attempt, "package" | "stream" | "branch" | "sha" | "epoch" | "reason"> & { signal?: Signal };
 
 /** Whether a run is one this scheduler could have started: exactly this workflow, dispatched on main. */
@@ -268,6 +277,7 @@ export class SchedulerCore {
         ["sweep", () => this.sweepStep()],
         ["follow", () => this.followAttempts()],
         ["rebuilds", () => this.ifDue("rebuilds", REBUILDS_EVERY, () => this.checkRebuilds())],
+        ["predictions", () => this.ifDue("predictions", REBUILDS_EVERY, () => this.checkPredictions())],
         ["dispatch", () => this.dispatchQueue()],
       ];
       const problems = this.get<Record<string, { at: number; message: string }>>("problems") ?? {};
@@ -286,7 +296,7 @@ export class SchedulerCore {
   /** The next time tick() has something to do. */
   nextDue(): number {
     const now = this.deps.now();
-    const due = [this.get<number>("next_config") ?? 0, this.get<number>("next_feed") ?? 0, this.get<number>("next_sweep") ?? 0, this.get<number>("next_rebuilds") ?? 0];
+    const due = [this.get<number>("next_config") ?? 0, this.get<number>("next_feed") ?? 0, this.get<number>("next_sweep") ?? 0, this.get<number>("next_rebuilds") ?? 0, this.get<number>("next_predictions") ?? 0];
     // A queued build whose wait is over is due only if it can be sent.
     const check = this.sql("SELECT min(next_check) AS t FROM attempts WHERE state <> 'queued' OR next_check > ?", now)[0]!.t;
     if (check !== null) due.push(check);
@@ -323,12 +333,13 @@ export class SchedulerCore {
 
   /** Bound the history, by age and by count. The keys that prevent repeated builds stay. */
   private prune(now: number) {
-    const keep = (table: string, rows: number, at: string, where = "1") => {
-      this.sql(`DELETE FROM ${table} WHERE ${where} AND (${at} < ? OR rowid NOT IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY ${at} DESC LIMIT ?))`, now - KEEP, rows);
+    const keep = (table: string, rows: number, at: string, where = "1", but = "1") => {
+      this.sql(`DELETE FROM ${table} WHERE ${where} AND ${but} AND (${at} < ? OR rowid NOT IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY ${at} DESC LIMIT ?))`, now - KEEP, rows);
     };
     keep("decisions", KEEP_ROWS.decisions, "at");
     keep("commits", KEEP_ROWS.commits, "first_at");
-    keep("attempts", KEEP_ROWS.attempts, "queued_at", "state IN ('finished', 'superseded')");
+    // What was sent lately stays, however many rows there are: it is what limits the builds for predictions.
+    keep("attempts", KEEP_ROWS.attempts, "queued_at", "state IN ('finished', 'superseded')", `coalesce(dispatched_at, 0) < ${now - PREDICTED_FOR}`);
     // Jobs go with their attempt. One whose run was never ours is kept for two days, in case the run's own event is late.
     const orphan = "run_id NOT IN (SELECT run_id FROM attempts WHERE run_id IS NOT NULL)";
     this.sql(`DELETE FROM jobs WHERE ${orphan} AND seen_at < ?`, now - 2 * DAY);
@@ -632,6 +643,57 @@ export class SchedulerCore {
     if (failures.length) throw new Error(failures.join("; "));
   }
 
+  /** Read what is predicted to be broken, and queue a build of each to find out. The last list read stands until a new one comes. */
+  private async checkPredictions() {
+    const settings = this.settings;
+    if (settings.mode !== "live") return;
+    const failures: string[] = [];
+    for (const stream of STREAMS) {
+      const url = `${PREDICTED}/${settings.versions[stream]}.json`;
+      try {
+        const res = await this.deps.fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30 * SECOND) });
+        if (!res.ok && res.status !== 404) throw new Error(`${url} answered ${res.status}`);
+        this.put(`predicted_${settings.versions[stream]}`, res.ok ? parsePredictions(await res.text()) : {}); // 404: none for this version yet
+      } catch (e) {
+        failures.push(errorText(e));
+      }
+      const branch = this.branch(stream, settings);
+      // One that was withdrawn must not hold a place in the queue.
+      for (const att of this.sql("SELECT * FROM attempts WHERE state = 'queued' AND reason = 'predicted' AND stream = ?", stream) as unknown as Attempt[]) {
+        if (!this.predicted(att.package, stream)) this.supersede(att, NOT_PREDICTED);
+      }
+      for (const pkg of Object.keys(this.get<Predictions>(`predicted_${settings.versions[stream]}`) ?? {})) {
+        const why = this.predicted(pkg, stream);
+        const sha = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", pkg, branch)[0]?.sha as string | undefined;
+        if (!why || !sha || !this.builds(pkg)) continue;
+        if (this.sql("SELECT 1 FROM attempts WHERE package = ? AND branch = ? AND state = 'queued'", pkg, branch).length) continue;
+        // No more in the queue than may start today: what waits is chosen from the list of the day.
+        if (this.predictedToday() + this.sql("SELECT count(*) AS n FROM attempts WHERE state = 'queued' AND reason = 'predicted'")[0]!.n >= PREDICTED_PER_DAY) break;
+        this.enqueue({ package: pkg, stream, branch, sha, epoch: settings.epoch[stream], reason: "predicted", signal: "prediction" }, why);
+      }
+    }
+    if (failures.length) throw new Error(failures.join("; "));
+  }
+
+  /**
+   * What probably broke a package, if a build would tell. Not when one was sent since the prediction, whatever for, so
+   * each prediction starts one build at most; nor when the last build of this commit failed, or is not judged yet.
+   */
+  private predicted(pkg: string, stream: Stream): string | null {
+    const found = this.get<Predictions>(`predicted_${this.settings.versions[stream]}`)?.[pkg];
+    // One from the future would never count as tested.
+    if (!found || found.at < this.deps.now() - PREDICTED_FOR || found.at > this.deps.now()) return null;
+    const branch = this.branch(stream);
+    const last = this.lastSent(pkg, branch);
+    if (!last) return found.why;
+    if (last.state !== "finished" || last.verdict === null || last.dispatched_at! >= found.at) return null;
+    const head = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", pkg, branch)[0]?.sha;
+    return isFailed(last) && last.sha === head ? null : found.why;
+  }
+  private predictedToday(): number {
+    return this.sql("SELECT count(*) AS n FROM attempts WHERE reason = 'predicted' AND dispatched_at > ?", this.deps.now() - DAY)[0]!.n;
+  }
+
   /** The newest build of a package and branch that is more than an entry in the queue. */
   private lastSent(pkg: string, branch: string): Attempt | undefined {
     return this.sql("SELECT * FROM attempts WHERE package = ? AND branch = ? AND state NOT IN ('queued', 'superseded') ORDER BY queued_at DESC, rowid DESC LIMIT 1", pkg, branch)[0] as Attempt | undefined;
@@ -687,6 +749,7 @@ export class SchedulerCore {
     return (this.sql(
       `SELECT * FROM attempts q WHERE state = 'queued' AND coalesce(next_check, 0) <= ? ${paused ? "AND reason = 'manual'" : ""}
          AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.package = q.package AND a.branch = q.branch AND a.state IN ('dispatching', 'review', 'running'))
+         ${this.predictedToday() >= PREDICTED_PER_DAY ? "AND reason <> 'predicted'" : ""}
        ORDER BY ${QUEUE_ORDER} LIMIT 1`, this.deps.now())[0] as Attempt) ?? null;
   }
 
@@ -731,9 +794,12 @@ export class SchedulerCore {
     // One for a dependency repeats the build that failed, which may have been run again and passed since.
     const failed = att.reason === "dependency" ? this.lastSent(att.package, att.branch) : undefined;
     if (att.reason === "dependency" && !(failed && isFailed(failed) && failed.sha === att.sha)) return this.supersede(att, "the build it was to repeat is not a failed one now");
+    // One for a prediction takes no key: that it was sent is what keeps another from being sent.
+    const predicted = att.reason === "predicted";
+    if (predicted && !this.predicted(att.package, att.stream)) return this.supersede(att, NOT_PREDICTED);
     const claim = failed ? (`after ${buildId(failed)}` as const) : "auto";
-    const claimed = this.claim(att, claim);
-    if (!claimed && att.reason !== "manual") return this.supersede(att, "this commit was already sent once");
+    const claimed = !predicted && this.claim(att, claim);
+    if (!claimed && !predicted && att.reason !== "manual") return this.supersede(att, "this commit was already sent once");
     this.sql("UPDATE attempts SET state = 'dispatching', dispatched_at = ?, detail = NULL, next_check = ? WHERE id = ?", now, now + MINUTE, att.id);
     this.changed();
     let res: Response;

@@ -21,7 +21,7 @@ const STAGE_NAMES = {
 const STATE_WORDS = {
   waiting: "waiting", queued: "queued", running: "running", passed: "passed", advice: "has advice", failed: "failed", lost: "machine lost", none: "not built",
 };
-const REASONS = { commit: "new commit", epoch: "new build setup", manual: "by hand", dependency: "a dependency has a new version" };
+const REASONS = { commit: "new commit", epoch: "new build setup", manual: "by hand", dependency: "a dependency has a new version", predicted: "a dependency's new version may break it" };
 const VERDICTS = { passed: "passed", failed: "failed", infrastructure: "machine failure", unknown: "result unknown", "dispatch-error": "did not start", closed: "closed by hand" };
 
 // Each state has its own shape, so that color is never the only difference.

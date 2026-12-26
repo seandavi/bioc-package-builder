@@ -18,7 +18,7 @@ Compares what the two versions export, then looks for the packages that depend o
 import or use what changed. Nothing is installed and no package code runs. Writes impact.json, and a
 summary to $GITHUB_STEP_SUMMARY.
 
-`api_impact.py log SEEN OUT` does this for every new version since the last time: impact_log.py.
+`api_impact.py log EVIDENCE OUT` does this for every new version since the last time: impact_log.py.
 
 It is a prediction. A package that is not listed can still break: README, "What a new version breaks".
 """
@@ -47,6 +47,7 @@ PUBLISHED = [
     "https://bioc-registry-next.seandavi.workers.dev/packages/{}/bioc/src/contrib",
     "https://bioconductor.org/packages/{}/bioc/src/contrib",
 ]
+CRAN = "https://cran.r-project.org/src/contrib"
 HARD = ("Depends", "Imports", "LinkingTo")
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9.]{0,98}[A-Za-z0-9]", re.A)
 VERSION = re.compile(r"(?=.{1,50}$)\d+([.-]\d+)+", re.A)
@@ -92,6 +93,11 @@ def dependencies(record, fields):
     return {re.match(r"[\w.]*", d.strip())[0] for f in fields for d in record.get(f, "").split(",")} - {"", "R"}
 
 
+def plain(name):
+    """A name without the backticks it may be written in: the same name can have them in one version and not in the next."""
+    return name[1:-1] if len(name) > 2 and name[0] == name[-1] == "`" else name
+
+
 def namespace(src):
     """What a NAMESPACE exports and imports, directives inside `if` included: a dict of `exports` (names, methods and
     classes), `whole` (packages imported whole) and `imports` {package: names}."""
@@ -104,7 +110,7 @@ def namespace(src):
         if fn is None:
             continue
         directive = src[fn.start_byte:fn.end_byte].decode("utf-8", "replace")
-        names = [n for key, v in _arg_values(src, node) if key is None and (n := _name_of(src, v))]
+        names = [plain(n) for key, v in _arg_values(src, node) if key is None and (n := _name_of(src, v))]
         if directive in ("export", "exportMethods", "exportClass", "exportClasses"):
             ns["exports"].update(names)
         elif directive == "import":
@@ -121,6 +127,8 @@ def read(tarball):
         file = root / "NAMESPACE"
         ns = namespace(file.read_bytes() if file.exists() else b"")
         rows = index_to_rows(build_index(root))
+        for row in (*rows["symbols"], *rows["occurrences"]):
+            row["name"] = plain(row["name"] or "")
         headers = hashlib.sha256()
         for f in sorted((root / "inst" / "include").rglob("*")):
             if f.is_file() and not f.is_symlink():
@@ -218,13 +226,15 @@ def summary(r):
     return "\n".join(out)
 
 
-def impact(package, bioc, old="", new=""):
+def impact(package, bioc, old="", new="", cran=False):
+    """What a new version of `package` breaks in Bioconductor `bioc`. `cran`: it is a package of CRAN's, not one of the candidates."""
     candidates = CANDIDATES.format(bioc)
     records = packages(candidates)
-    if package not in records:
-        raise SystemExit(f"{package} is not in {candidates}")
-    published = [p.format(bioc) for p in PUBLISHED]
-    new = new or records[package]["Version"]
+    home = CRAN if cran else candidates
+    if package not in packages(home):
+        raise SystemExit(f"{package} is not in {home}")
+    published = [f"{CRAN}/Archive/{package}"] if cran else [p.format(bioc) for p in PUBLISHED]
+    new = new or packages(home)[package]["Version"]
     old = old or next((r[package]["Version"] for r in map(packages, published) if package in r), None)
     if not old:
         raise SystemExit(f"{package} is not published in {bioc}: say which version to compare with (OLD)")
@@ -241,7 +251,7 @@ def impact(package, bioc, old="", new=""):
                     return pool.submit(read, file).result(), {"version": version, "url": url, "sha256": hashlib.sha256(data).hexdigest()}
             raise LookupError(f"{name} {version} is in none of {', '.join(repos)}")
 
-        (a, old_is), (b, new_is) = get(package, old, [*published, candidates]), get(package, new, [candidates, *published])
+        (a, old_is), (b, new_is) = get(package, old, [*published, home]), get(package, new, [home, *published])
         change = compare(a, b)
 
         direct = sorted(p for p, r in records.items() if p != package and package in dependencies(r, (*HARD, "Suggests")))
@@ -253,8 +263,10 @@ def impact(package, bioc, old="", new=""):
             except Exception as e:  # one unreadable package must not hide the others; it is reported
                 not_read[name] = f"{type(e).__name__}: {e}"[:300]
 
+        # Most updates change nothing of this, and then there is nothing to look for.
+        matters = any(change[k] for k in ("removed", "internals", "arguments", "headers"))
         with ThreadPoolExecutor(8) as threads:
-            read_all = dict(zip(direct, threads.map(dependent, direct)))
+            read_all = dict(zip(direct, threads.map(dependent, direct))) if matters else {}
 
         known = {}
 
@@ -266,19 +278,19 @@ def impact(package, bioc, old="", new=""):
 
         affected = []
         for name in direct:
-            if read_all[name] and (found := findings(package, change, read_all[name], records[name], exports_of)):
+            if read_all.get(name) and (found := findings(package, change, read_all[name], records[name], exports_of)):
                 hard = package in dependencies(records[name], HARD)
                 affected.append({"package": name, "version": records[name]["Version"], "hard": hard, "found": found})
 
     fails = {a["package"] for a in affected if "import" in a["found"]}
-    return {"schema": 1, "package": package, "bioc_version": bioc, "scip_r": SCIPR, "old": old_is, "new": new_is, "change": change,
+    return {"schema": 1, "package": package, "origin": "cran" if cran else "bioconductor", "bioc_version": bioc, "scip_r": SCIPR, "old": old_is, "new": new_is, "change": change,
             "dependents": len(direct), "affected": affected, "downstream": downstream(records, fails), "not_read": not_read}
 
 
 def main():
     if sys.argv[1:2] == ["log"]:
         import impact_log
-        return impact_log.main(sys.modules[__name__], *sys.argv[2:4], os.environ.get("RUN_URL", ""))
+        return impact_log.main(sys.modules[__name__], os.environ.get("RUN_URL", ""), *sys.argv[2:])
     env = {k: os.environ.get(k, "").strip() for k in ("PACKAGE", "BIOC_VERSION", "OLD", "NEW")}
     for key, pattern in (("PACKAGE", PACKAGE), ("BIOC_VERSION", BIOC), ("OLD", VERSION), ("NEW", VERSION)):
         if not (pattern.fullmatch(env[key]) or (key in ("OLD", "NEW") and not env[key])):

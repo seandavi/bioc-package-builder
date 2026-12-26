@@ -48,6 +48,25 @@ export function parseManifest(text: string): string[] {
   return [...new Set(names)];
 }
 
+/** What a dependency's new version probably broke: package -> when that was last said, and of which dependencies. */
+export type Predictions = Record<string, { at: number; why: string }>;
+
+/** rebuilds/<version>.json on the branch "evidence". Malformed entries are dropped. */
+export function parsePredictions(json: string): Predictions {
+  const builds = JSON.parse(json)?.builds;
+  if (!Array.isArray(builds)) throw new Error("the list of predictions has no builds");
+  const found = new Map<string, { at: number; why: string }>();
+  for (const b of builds) {
+    const at = typeof b?.at === "string" ? Date.parse(b.at) : NaN;
+    const { package: by, version } = b?.because ?? {};
+    if (!isPackageName(b?.package) || Number.isNaN(at) || !isPackageName(by) || typeof version !== "string") continue;
+    const known = found.get(b.package);
+    const why = `${by} ${version.slice(0, 50)}`;
+    found.set(b.package, { at: Math.max(at, known?.at ?? 0), why: (known ? `${known.why}, ${why}` : why).slice(0, 200) });
+  }
+  return Object.fromEntries(found);
+}
+
 /** Release and devel versions from bioconductor.org/config.yaml. */
 export function parseVersions(yaml: string): { release: string; devel: string } | null {
   const read = (key: string) => yaml.match(new RegExp(`^${key}:\\s*"?(\\d+\\.\\d+)"?\\s*$`, "m"))?.[1];

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { KEEP_ROWS, REBUILDS_PER_COMMIT, SchedulerCore, type GithubRun } from "../src/core.ts";
+import { KEEP_ROWS, PREDICTED_PER_DAY, REBUILDS_PER_COMMIT, SchedulerCore, type GithubRun } from "../src/core.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -24,6 +24,8 @@ class World {
   receipts: Record<string, string> = {};
   /** What the registry says of failed builds whose dependencies have moved, by Bioconductor version. */
   rebuilds: Record<string, any[]> = {};
+  /** What the log on the branch "evidence" predicts to be broken, by Bioconductor version. */
+  predicted: Record<string, any[]> = {};
   registryDown = false;
   /** Packages whose git answer is an HTTP error. */
   gitBroken = (_pkg: string) => false;
@@ -79,6 +81,10 @@ class World {
       return new Response(`${pkt("# service=git-upload-pack\n")}0000${body}`, { headers: { "content-type": "application/x-git-upload-pack-advertisement" } });
     }
     if (url.includes("/api/v1/rebuilds/")) return this.registryDown ? new Response("", { status: 503 }) : Response.json({ builds: this.rebuilds[url.split("/").pop()!] ?? [] });
+    if (url.includes("/evidence/rebuilds/")) {
+      const builds = this.predicted[url.split("/").pop()!.replace(".json", "")];
+      return builds ? Response.json({ builds }) : new Response("", { status: 404 });
+    }
     if (url.startsWith("https://registry.")) {
       const status = this.receipts[url.split("/").pop()!];
       return status ? Response.json({ status }) : new Response("no", { status: 404 });
@@ -1154,6 +1160,7 @@ test("history is bounded by age and count; the keys that prevent repeated builds
   w.finish(w.runs[0]!, "failure", ownError);
   await w.pass(5 * MINUTE);
   w.db.exec("BEGIN");
+  w.db.prepare("UPDATE attempts SET dispatched_at = ? WHERE package = 'limma'").run(w.now - 9 * 24 * HOUR); // what was sent lately stays
   const attempt = w.db.prepare("INSERT INTO attempts (id, package, stream, branch, sha, epoch, reason, state, queued_at) VALUES (?, 'x', 'devel', 'devel', 'x', 1, 'commit', 'superseded', ?)");
   for (let i = 0; i < KEEP_ROWS.attempts + 10; i++) attempt.run(`x${i}`, w.now + i);
   const job = w.db.prepare("INSERT INTO jobs VALUES (?, 5, 1, 'test', 'completed', 'success', 0, 0, 0, NULL, ?, NULL)");
@@ -1298,6 +1305,137 @@ test("no rebuild of what passed, of a machine failure or in a dry run; a registr
   w.rebuilds["3.25"] = [{ package: "limma", commit: sha("d"), build_id: `${w.runs.at(-1)!.id}-1`, because: [] }];
   await w.pass(HOUR);
   assert.equal(w.runs.length, 3);
+});
+
+test("a package that a dependency's new version probably broke is built once for that version", async () => {
+  const w = await live();
+  const named = (pkg: string, version = "0.41.2", at = w.now) => ({ package: pkg, at: new Date(at).toISOString(), because: { package: "DelayedArray", version } });
+  w.predicted["3.25"] = [named("limma"), named("nosuch")];
+  await w.pass(10 * MINUTE);
+  assert.deepEqual(sent(w), ["limma a"]); // never built here before, and only on the branch of that version
+  assert.equal(w.attempts().at(-1).reason, "predicted");
+  assert.match(w.decisions("queued")[0]!.detail, /: DelayedArray 0\.41\.2$/);
+  w.finish(w.runs.at(-1)!, "success");
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1, "once for a version");
+
+  w.predicted["3.25"] = [named("limma", "0.41.3", w.now - 2 * HOUR)];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1, "it was built since the prediction");
+  w.predicted["3.25"] = [named("limma", "0.41.3")];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 2);
+  w.finish(w.runs.at(-1)!, "failure", ownError);
+  await w.pass(5 * MINUTE);
+  w.predicted["3.25"] = [named("limma", "0.41.4")];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 2, "it is broken already");
+
+  w.core.setSettings({ mode: "dry-run" });
+  w.predicted["3.25"] = [named("edgeR")];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 2);
+});
+
+test("a prediction's build that GitHub refuses waits, and no key is touched", async () => {
+  const w = await live();
+  w.onDispatch = () => Response.json({ message: "no" }, { status: 403 });
+  w.predicted["3.25"] = [{ package: "limma", at: new Date(w.now).toISOString(), because: { package: "S4Arrays", version: "2" } }];
+  w.db.prepare("INSERT INTO build_keys VALUES ('limma', 'devel', ?, 1, 'auto', 0)").run(sha("a"));
+  await w.pass(6 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "queued");
+  assert.equal(w.db.prepare("SELECT count(*) AS n FROM build_keys WHERE package = 'limma'").get()!.n, 1);
+  w.onDispatch = (inputs) => Response.json({ workflow_run_id: w.start(inputs.run_id).id });
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1);
+});
+
+test("a prediction is checked again when its build is sent, and waits for the last build's result", async () => {
+  const w = await live();
+  const named = (at = w.now) => ({ package: "limma", at: new Date(at).toISOString(), because: { package: "S4Arrays", version: "2" } });
+  w.core.setSettings({ paused: true });
+  w.predicted["3.25"] = [named()];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "queued");
+  w.predicted["3.25"] = []; // the version was replaced
+  await w.pass(10 * MINUTE);
+  w.core.setSettings({ paused: false });
+  await w.pass(10 * MINUTE);
+  assert.equal(w.runs.length, 0);
+  assert.equal(w.attempts().at(-1).state, "superseded");
+
+  await w.core.buildNow("limma", "devel");
+  await w.pass(MINUTE);
+  await w.pass(MINUTE);
+  w.predicted["3.25"] = [named()];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.runs.length, 1, "it is running");
+  w.githubDown = true; // finished, and not judged
+  w.finish(w.runs[0]!, "failure", ownError);
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().filter((a) => a.state === "queued").length, 0);
+  w.githubDown = false;
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1, "it had failed already");
+});
+
+test("one bad entry, a missing list or an old one stops nothing", async () => {
+  const w = await live();
+  const old = { package: "edgeR", at: new Date(w.now - 9 * 24 * HOUR).toISOString(), because: { package: "S4Arrays", version: "2" } };
+  w.predicted["3.25"] = [null, {}, { package: "../x", at: 1 }, { package: "limma", at: "soon" }, { ...old, at: { toString: null } }, old, { ...old, package: "limma", at: new Date(w.now).toISOString() }];
+  await w.pass(10 * MINUTE);
+  assert.deepEqual(sent(w), ["limma a"]);
+  assert.ok(!w.core.snapshot().status.alerts.some((a: string) => a.includes("evidence")));
+});
+
+test("a prediction from the future, or for the version before, starts nothing, and a withdrawn one leaves the queue", async () => {
+  const w = await live();
+  const named = (at: number) => ({ package: "limma", at: new Date(at).toISOString(), because: { package: "S4Arrays", version: "2" } });
+  w.predicted["3.25"] = [named(w.now + 24 * HOUR)];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 0);
+  w.core.setSettings({ max_active: 0 });
+  w.predicted["3.25"] = [named(w.now)];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "queued");
+  w.gitBroken = () => true;
+  w.predicted["3.25"] = [];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "superseded");
+});
+
+test("what was sent lately is not pruned, so that no prediction is built twice", async () => {
+  const w = await live();
+  w.predicted["3.25"] = [{ package: "limma", at: new Date(w.now).toISOString(), because: { package: "S4Arrays", version: "2" } }];
+  await w.pass(10 * MINUTE);
+  w.finish(w.runs[0]!, "success");
+  const add = w.db.prepare("INSERT INTO attempts (id, package, stream, branch, sha, epoch, reason, state, queued_at) VALUES (?, 'x', 'devel', 'devel', 'x', 1, 'commit', 'superseded', ?)");
+  for (let i = 0; i <= KEEP_ROWS.attempts; i++) add.run(`x${i}`, w.now + 1000);
+  await w.pass(26 * HOUR);
+  assert.equal(w.runs.length, 1);
+});
+
+test("no more than so many builds a day for predictions", async () => {
+  const w = await live();
+  w.core.setSettings({ max_active: 20 });
+  const many = Array.from({ length: PREDICTED_PER_DAY + 5 }, (_, i) => `p${i}`);
+  for (const p of many) w.devel[p] = sha("f");
+  await w.pass(26 * HOUR); // the manifest and the heads
+  const before = w.runs.length;
+  w.predicted["3.25"] = many.map((p) => ({ package: p, at: new Date(w.now).toISOString(), because: { package: "S4Arrays", version: "2" } }));
+  const go = async (time: number) => {
+    for (const end = w.now + time; w.now < end; ) {
+      await w.pass(10 * MINUTE);
+      for (const r of w.runs) if (r.status !== "completed") w.finish(r, "success");
+    }
+  };
+  w.core.setSettings({ max_active: 0 }); // two days' worth must not pile up and start together
+  await go(30 * HOUR);
+  w.core.setSettings({ max_active: 20 });
+  await go(20 * HOUR);
+  assert.equal(w.runs.length - before, PREDICTED_PER_DAY);
+  await go(8 * HOUR);
+  assert.equal(w.runs.length - before, many.length);
 });
 
 test("a rebuild that never started can be asked for again, and does not start once the failed run has passed", async () => {
