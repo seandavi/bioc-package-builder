@@ -1,0 +1,49 @@
+# Predict which packages a new version of one package breaks. Reads source packages; installs and runs none.
+# Dispatch: gh workflow run api-impact.yml -f package=DelayedArray
+# A report: nothing is pushed to the registry, and the scheduler does not follow these runs.
+name: API impact
+run-name: ${{ inputs.package }} in ${{ inputs.bioc_version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The package that changed
+        required: true
+      bioc_version:
+        description: Bioconductor version
+        default: '3.25'
+      old:
+        description: Version to compare with; empty is the published one
+        default: ''
+      new:
+        description: New version; empty is the newest candidate
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.11.21
+          enable-cache: false  # no job here saves a cache: see the README, "Trust"
+      - env:
+          PACKAGE: ${{ inputs.package }}
+          BIOC_VERSION: ${{ inputs.bioc_version }}
+          OLD: ${{ inputs.old }}
+          NEW: ${{ inputs.new }}
+        run: uv run --locked scripts/api_impact.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: impact
+          path: impact.json
+          if-no-files-found: error
