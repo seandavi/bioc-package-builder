@@ -23,7 +23,7 @@ export class Scheduler extends Real {
     deps.now = () => Date.now() + ahead;
     deps.fetch = async (url: string, init?: RequestInit) => {
       if (ctx.id.name === "main") return new Response("", { status: 503 });
-      if (this.crashBeforePost && init?.method === "POST") {
+      if (this.crashBeforePost && init?.method === "POST" && url.includes("/build-package.yml/")) {
         await ctx.storage.sync(); // what was written before the request is stored; the request never leaves
         this.crash();
       }
