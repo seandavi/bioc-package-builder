@@ -237,7 +237,7 @@ every package that depends on it directly (`Suggests` included). The run's summa
 
 Artifact `impact` has the same as JSON, with the address and sha256 of both versions.
 
-**It is a report.** Nothing goes to the registry, and the scheduler neither starts nor follows these runs. **A package it
+**It is a report.** Nothing goes to the registry, and the scheduler neither starts nor follows these runs. It does read [the log](#the-log). **A package it
 does not list can still break**: it does not see changed behavior, S4 methods, slots or classes that changed but are still
 exported, or code outside `R/` (tests, vignettes, examples). Packages it could not read are named in the summary.
 
@@ -247,14 +247,17 @@ and its test, and everything else in `scripts/api_impact.py.lock`; after changin
 
 ### The log
 
-`api-impact-log.yml` does this every hour for each new version among the registry's candidates, release and devel, that
-another package depends on. It compares with the version that was the candidate before. Each gets a line in
+`api-impact-log.yml` does this every hour, for release and devel, for each new version of a package that a Bioconductor package
+depends on: among the registry's candidates, and on CRAN (`origin`). It compares with the version seen before. Each gets a line in
 `predictions/<year>-<month>.ndjson` on the branch [`evidence`](https://github.com/seandavi/bioc-package-builder/tree/evidence).
 
 - **It is written before the outcome is known**, so that the predictions can be judged later. Lines are only ever added, and the
   commit gives the time.
 - **An update that is predicted to break nothing has a line too** (`affected` is empty), so misses can be counted as well as hits.
   One that could not be compared has an `error`.
+- **It starts builds, a few.** `rebuilds/<version>.json` lists the packages that a candidate of the last 7 days probably broke (`import`, `use` or
+  `internal`). The [scheduler](scheduler/README.md) builds each once for that version, 20 a day at most, so that a prediction is tested and a break is
+  seen now and not at the package's next commit. CRAN's are only logged ([#37](https://github.com/seandavi/bioc-package-builder/issues/37)).
 - It holds no outcomes. Those are in the registry, which keeps the build records of every builder.
 - A run stops after 20 minutes; what is left waits for the next one. After a Bioconductor release that takes many runs.
 

@@ -26,12 +26,15 @@ builds nothing.
   - **A failed build is started again when a direct dependency has a new version** since it began. Every 5 minutes the
     scheduler reads the registry's [list of these](https://registry.bioconductor.org/api/v1/rebuilds/devel). It starts one only if that was
     the package's last build, it was judged *failed*, and the commit is still the branch's head: once
-    after each failed run, and 5 times per commit at most. A package that did not fail is not rebuilt for its dependencies.
+    after each failed run, and 5 times per commit at most. A package that did not fail is rebuilt only for a prediction:
+  - **A package that a dependency's new version probably broke is built** to find out. Every 5 minutes the scheduler reads the
+    [list](https://github.com/seandavi/bioc-package-builder/tree/evidence/rebuilds) that `api-impact-log.yml` writes ([README](../README.md#the-log)). It starts one build for each
+    such version, 20 in 24 hours at most, and none if the package's last build failed already or began after the prediction.
   - What is queued is dropped when the head, the epoch, the release branch, the manifest or the skip list changes.
     A manual build that has not started follows the branch to the newer commit.
 - **Dispatches** `build-package.yml` on `main`, only in live mode, for every
   package in the manifest except those in [`skip-list.json`](skip-list.json). One run at a time per package and branch.
-  - Builds asked for by hand go first, then new commits, then rebuilds for a dependency or an epoch.
+  - Builds asked for by hand go first, then new commits, then rebuilds for a dependency, a prediction or an epoch.
   - Just before it sends a build, the scheduler asks git for the branch head. If that is a newer
     commit, the newer one is built instead. If git does not answer or has no such branch, nothing is
     sent and it asks again 5 minutes later.

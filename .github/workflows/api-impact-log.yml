@@ -1,5 +1,5 @@
 # Every hour, predict what each new version among the registry's candidates breaks, and add it to the branch `evidence`,
-# before the builds tell. README, "The log". Starts no builds.
+# before the builds tell. README, "The log". The scheduler builds some of the packages it lists in rebuilds/.
 name: API impact log
 
 on:
@@ -33,7 +33,7 @@ jobs:
           enable-cache: false
       - env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: uv run --locked scripts/api_impact.py log evidence/seen out
+        run: uv run --locked scripts/api_impact.py log evidence out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: log
@@ -60,15 +60,20 @@ jobs:
         run: |
           new="$RUNNER_TEMP/log"
           jq -es 'all(type == "object" and has("at") and has("package"))' "$new/new.ndjson"
-          mkdir -p seen predictions
-          for f in "$new"/[0-9]*.json; do
-            [[ "$(basename "$f")" =~ ^[0-9]+\.[0-9]+\.json$ ]]
+          mkdir -p seen predictions rebuilds
+          for f in "$new"/seen/*.json; do
+            [[ "$(basename "$f")" =~ ^(cran-)?[0-9]+\.[0-9]+\.json$ ]]
             jq -e 'type == "object" and length > 1000 and all(type == "string")' "$f" > /dev/null
             cp "$f" seen/
           done
+          for f in "$new"/rebuilds/*.json; do
+            [[ "$(basename "$f")" =~ ^[0-9]+\.[0-9]+\.json$ ]]
+            jq -e '.builds | type == "array" and all((.package, .at, .because.package, .because.version) | type == "string")' "$f" > /dev/null
+            cp "$f" rebuilds/
+          done
           month="predictions/$(date -u +%Y-%m).ndjson"
           cat "$new/new.ndjson" >> "$month"
-          git add seen predictions
+          git add seen predictions rebuilds
           if git diff --cached --quiet; then echo "Nothing new"; exit; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
