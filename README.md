@@ -230,7 +230,8 @@ every package that depends on it directly (`Suggests` included). The run's summa
 |---|---|
 | `import` | Its `NAMESPACE` imports a name that is gone, so it should fail to install. Whatever needs it is in `downstream` |
 | `use` | Its R code uses a name that is gone |
-| `base` | The same, for a name R also has: it now gets R's own |
+| `internal` | Its R code reaches for an internal name (`package:::name`) that is gone |
+| `base` | As `use`, for a name R also has: it now gets R's own |
 | `headers` | It has the package in `LinkingTo`, and `inst/include` changed |
 | `arguments` | It calls a function whose arguments changed, which may be harmless |
 
