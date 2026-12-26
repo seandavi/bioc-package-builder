@@ -22,6 +22,8 @@ const outside = createServer((req, res) => {
     if (req.url!.includes("/info/refs")) {
       res.setHeader("content-type", "application/x-git-upload-pack-advertisement");
       res.end(`${pkt("# service=git-upload-pack\n")}0000${pkt(`${HEAD} refs/heads/devel\0agent=git\n`)}0000`);
+    } else if (req.url!.endsWith("/api-impact-log.yml/dispatches")) {
+      res.end("{}"); // the hourly log, not a build
     } else if (req.url!.endsWith("/dispatches")) {
       const now = new Date().toISOString();
       const run = { id: 900 + github.runs.length, path: ".github/workflows/build-package.yml", event: "workflow_dispatch", head_branch: "main", run_attempt: 1, display_title: `x@y [${JSON.parse(body).inputs.run_id}]`, status: "queued", conclusion: null, created_at: now, updated_at: now };

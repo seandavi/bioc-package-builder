@@ -26,6 +26,9 @@ class World {
   rebuilds: Record<string, any[]> = {};
   /** What the log on the branch "evidence" predicts to be broken, by Bioconductor version. */
   predicted: Record<string, any[]> = {};
+  /** When the workflow that writes that log was started. */
+  logs: number[] = [];
+  logRefused = false;
   registryDown = false;
   /** Packages whose git answer is an HTTP error. */
   gitBroken = (_pkg: string) => false;
@@ -88,6 +91,10 @@ class World {
     if (url.startsWith("https://registry.")) {
       const status = this.receipts[url.split("/").pop()!];
       return status ? Response.json({ status }) : new Response("no", { status: 404 });
+    }
+    if (url.endsWith("/api-impact-log.yml/dispatches")) {
+      this.logs.push(this.now);
+      return this.logRefused ? new Response("{}", { status: 422 }) : Response.json({});
     }
     if (url.endsWith("/dispatches")) {
       const body = JSON.parse(String(init!.body));
@@ -1305,6 +1312,23 @@ test("no rebuild of what passed, of a machine failure or in a dry run; a registr
   w.rebuilds["3.25"] = [{ package: "limma", commit: sha("d"), build_id: `${w.runs.at(-1)!.id}-1`, because: [] }];
   await w.pass(HOUR);
   assert.equal(w.runs.length, 3);
+});
+
+test("the log of predictions is started every hour, in live mode only; a refusal is shown and stops nothing", async () => {
+  const w = await live();
+  const before = w.logs.length;
+  await w.pass(5 * HOUR);
+  assert.equal(w.logs.length - before, 5);
+  w.logRefused = true;
+  await w.pass(HOUR);
+  assert.ok(w.core.snapshot().status.alerts.some((a: string) => a.includes("api-impact-log.yml")));
+  await w.core.buildNow("limma", "devel");
+  await w.pass(MINUTE);
+  assert.deepEqual(sent(w), ["limma a"]);
+  w.core.setSettings({ mode: "dry-run" });
+  const live_ = w.logs.length;
+  await w.pass(3 * HOUR);
+  assert.equal(w.logs.length, live_);
 });
 
 test("a package that a dependency's new version probably broke is built once for that version", async () => {

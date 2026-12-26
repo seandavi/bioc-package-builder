@@ -3,9 +3,7 @@
 name: API impact log
 
 on:
-  schedule:
-    - cron: '23 * * * *'
-  workflow_dispatch:
+  workflow_dispatch:  # by the scheduler, every hour: GitHub's own schedule runs hours late
 
 permissions:
   contents: read

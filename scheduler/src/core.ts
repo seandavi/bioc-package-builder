@@ -28,6 +28,7 @@ const REGISTRY = "https://registry.bioconductor.org/v1/builds";
 /** Failed builds with a direct dependency that has a new version since; the registry only says so (ADR 0021). */
 const REBUILDS = "https://registry.bioconductor.org/api/v1/rebuilds";
 
+const LOG_WORKFLOW = "api-impact-log.yml";
 /** Packages that a new version of a dependency probably broke, by api-impact-log.yml: the README's "The log". */
 const PREDICTED = "https://raw.githubusercontent.com/seandavi/bioc-package-builder/evidence/rebuilds";
 
@@ -277,6 +278,7 @@ export class SchedulerCore {
         ["sweep", () => this.sweepStep()],
         ["follow", () => this.followAttempts()],
         ["rebuilds", () => this.ifDue("rebuilds", REBUILDS_EVERY, () => this.checkRebuilds())],
+        ["log", () => this.ifDue("log", HOUR, () => this.startLog())],
         ["predictions", () => this.ifDue("predictions", REBUILDS_EVERY, () => this.checkPredictions())],
         ["dispatch", () => this.dispatchQueue()],
       ];
@@ -296,7 +298,7 @@ export class SchedulerCore {
   /** The next time tick() has something to do. */
   nextDue(): number {
     const now = this.deps.now();
-    const due = [this.get<number>("next_config") ?? 0, this.get<number>("next_feed") ?? 0, this.get<number>("next_sweep") ?? 0, this.get<number>("next_rebuilds") ?? 0, this.get<number>("next_predictions") ?? 0];
+    const due = [this.get<number>("next_config") ?? 0, this.get<number>("next_feed") ?? 0, this.get<number>("next_sweep") ?? 0, this.get<number>("next_rebuilds") ?? 0, this.get<number>("next_predictions") ?? 0, this.get<number>("next_log") ?? 0];
     // A queued build whose wait is over is due only if it can be sent.
     const check = this.sql("SELECT min(next_check) AS t FROM attempts WHERE state <> 'queued' OR next_check > ?", now)[0]!.t;
     if (check !== null) due.push(check);
@@ -641,6 +643,13 @@ export class SchedulerCore {
       }
     }
     if (failures.length) throw new Error(failures.join("; "));
+  }
+
+  /** Start the hourly log of predictions. GitHub's own schedule runs hours late, or not at all (bioc-infrastructure#327). */
+  private async startLog() {
+    if (this.settings.mode !== "live" || !this.deps.githubToken) return;
+    const res = await this.github(`/workflows/${LOG_WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({ ref: REF }) }, DISPATCH_TIMEOUT);
+    if (!res.ok) throw new Error(`GitHub answered ${res.status} to the start of ${LOG_WORKFLOW}`);
   }
 
   /** Read what is predicted to be broken, and queue a build of each to find out. The last list read stands until a new one comes. */
