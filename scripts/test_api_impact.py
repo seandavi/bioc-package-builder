@@ -7,11 +7,13 @@
 # ///
 """uv run scripts/test_api_impact.py: api_impact.py on repositories of small packages in a local directory."""
 import io
+import json
 import tarfile
 import tempfile
 from pathlib import Path
 
 import api_impact
+import impact_log
 
 # the test runs what the script pins
 pin = lambda f: [l for l in Path(__file__).with_name(f).read_text().splitlines() if l.startswith("# scip-r =")]
@@ -56,7 +58,7 @@ def test():
             ("Whole", "1.0.0", D, "import(Core)", "f <- function(x) t(gone(x))\n"),
             ("Attached", "1.0.0", {"Depends": "R (>= 4.0), Core"}, "", "f <- function(x) gone(x)\n"),
             ("OwnName", "1.0.0", D, "import(Core)", "gone <- function(x) x\nf <- function(x) gone(x)\n"),
-            ("OtherName", "1.0.0", D, "import(Core)\nimportFrom(Provider, gone)", "f <- function(x) gone(x)\n"),
+            ("OtherName", "1.0.0", {"Imports": "Core, Provider"}, "import(Core)\nimportFrom(Provider, gone)", "f <- function(x) gone(x)\n"),
             ("OtherWhole", "1.0.0", D, "import(Core)\nimport(Provider)", "f <- function(x) gone(x)\n"),
             ("Provider", "1.0.0", {}, "export(gone)", "gone <- function(x) x\n"),
             ("Arguments", "1.0.0", D, "importFrom(Core, kept)", "f <- function(x) kept(x, 2)\n"),
@@ -97,6 +99,23 @@ def test():
                 assert why in str(e), e
             else:
                 raise AssertionError(args)
+
+        # the log: a line per new version that others depend on, flagged or not, and nothing the first time
+        seen, out = tmp / "seen", tmp / "out"
+        assert impact_log.log(api_impact, seen, out, ["3.25"]) == 0 and (out / "new.ndjson").read_text() == ""
+        now = json.loads((out / "3.25.json").read_text())
+        assert now["Core"] == "1.1.0" and len(now) == 19
+        seen.mkdir()
+        before = {**now, "Core": "1.0.0", "Unrelated": "0.9.0", "Provider": "0.9.0"}
+        del before["Below"]
+        (seen / "3.25.json").write_text(json.dumps(before))
+        assert impact_log.log(api_impact, seen, out, ["3.25"], "url", budget=-1) == 2  # no time: they wait, and are still due
+        assert json.loads((out / "3.25.json").read_text()) == {**now, "Core": "1.0.0", "Provider": "0.9.0"}
+        assert impact_log.log(api_impact, seen, out, ["3.25"], "url") == 0
+        core, provider = map(json.loads, (out / "new.ndjson").read_text().splitlines())
+        assert core["run"] == "url" and core["at"] and core["affected"] == r["affected"] and core["old"]["version"] == "1.0.0"
+        assert provider["package"] == "Provider" and "0.9.0 is in none of" in provider["error"]
+        assert json.loads((out / "3.25.json").read_text()) == now
 
     assert api_impact.code("a|`b`\n<c>") == "`a\\|'b' <c>`"
     print("ok")

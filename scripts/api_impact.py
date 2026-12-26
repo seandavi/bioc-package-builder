@@ -18,8 +18,11 @@ Compares what the two versions export, then looks for the packages that depend o
 import or use what changed. Nothing is installed and no package code runs. Writes impact.json, and a
 summary to $GITHUB_STEP_SUMMARY.
 
+`api_impact.py log SEEN OUT` does this for every new version since the last time: impact_log.py.
+
 It is a prediction. A package that is not listed can still break: README, "What a new version breaks".
 """
+import functools
 import hashlib
 import json
 import os
@@ -77,6 +80,7 @@ def fetch(url):
     raise error
 
 
+@functools.cache
 def packages(repo):
     """A repository's PACKAGES as {package: fields}; {} when it has none."""
     text = (fetch(f"{repo}/PACKAGES") or b"").decode("utf-8", "replace")
@@ -272,6 +276,9 @@ def impact(package, bioc, old="", new=""):
 
 
 def main():
+    if sys.argv[1:2] == ["log"]:
+        import impact_log
+        return impact_log.main(sys.modules[__name__], *sys.argv[2:4], os.environ.get("RUN_URL", ""))
     env = {k: os.environ.get(k, "").strip() for k in ("PACKAGE", "BIOC_VERSION", "OLD", "NEW")}
     for key, pattern in (("PACKAGE", PACKAGE), ("BIOC_VERSION", BIOC), ("OLD", VERSION), ("NEW", VERSION)):
         if not (pattern.fullmatch(env[key]) or (key in ("OLD", "NEW") and not env[key])):
