@@ -108,6 +108,12 @@ def test():
         c = api_impact.impact("FromCran", "3.25", "1.0", "2.0", cran=True)
         assert c["origin"] == "cran" and c["change"]["removed"] == ["a"] and [(x["package"], x["found"]) for x in c["affected"]] == [("UsesCran", {"import": ["a"]})]
 
+        # the same name, written in another way
+        repository(tmp / "published/3.26", [("Ops", "1.0", {}, 'export("%a%", `f<-`)', '`%a%` <- function(x, y) x\n"f<-" <- function(x, value) x\n')])
+        repository(tmp / "candidates/3.26", [("Ops", "1.1", {}, 'export(`%a%`, "f<-")', '"%a%" <- function(x, y) x\n`f<-` <- function(x, value) x\n')])
+        c = api_impact.impact("Ops", "3.26")["change"]
+        assert not any(c.values()), c
+
         # the log: a line per new version that others depend on, flagged or not, and nothing the first time
         ev, out = tmp / "evidence", tmp / "out"
         (ev / "seen").mkdir(parents=True)
@@ -130,9 +136,21 @@ def test():
         assert (cran["package"], cran["origin"], len(cran["affected"])) == ("FromCran", "cran", 1)
         assert read("seen/3.25.json") == now and read("seen/cran-3.25.json") == {"FromCran": "2.0"}
 
+        # CRAN cannot be read: Bioconductor's part is still written, and CRAN's is left for the next time
+        def down(repo, packages=api_impact.packages):
+            if repo == api_impact.CRAN:
+                raise OSError
+            return packages(repo)
+        ok, api_impact.packages = api_impact.packages, down
+        assert impact_log.log(api_impact, ev, tmp / "out2", ["3.25"]) == 0
+        api_impact.packages = ok
+        assert (tmp / "out2/seen/3.25.json").exists() and not (tmp / "out2/seen/cran-3.25.json").exists()
+        assert len((tmp / "out2/new.ndjson").read_text().splitlines()) == 2
+
         # what is worth a build: found surely enough, from a Bioconductor package, recent, and still the newest version
+        both = {**core, "origin": "cran"}  # even if a candidate has that name and version
         old, gone = {**core, "at": "2020-01-01T00:00:00+00:00"}, {**core, "new": {"version": "1.0.5"}}
-        (ev / "predictions/2020-01.ndjson").write_text("".join(json.dumps(x) + "\n" for x in (old, gone)))
+        (ev / "predictions/2020-01.ndjson").write_text("".join(json.dumps(x) + "\n" for x in (old, gone, both)))
         impact_log.rebuilds(api_impact, ev, out, ["3.25"])
         builds = read("rebuilds/3.25.json")["builds"]
         assert [b["package"] for b in builds] == ["Attached", "ImportsClass", "ImportsUnused", "Qualified", "Reaches", "Whole"]

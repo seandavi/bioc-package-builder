@@ -93,6 +93,11 @@ def dependencies(record, fields):
     return {re.match(r"[\w.]*", d.strip())[0] for f in fields for d in record.get(f, "").split(",")} - {"", "R"}
 
 
+def plain(name):
+    """A name without the backticks it may be written in: the same name can have them in one version and not in the next."""
+    return name[1:-1] if len(name) > 2 and name[0] == name[-1] == "`" else name
+
+
 def namespace(src):
     """What a NAMESPACE exports and imports, directives inside `if` included: a dict of `exports` (names, methods and
     classes), `whole` (packages imported whole) and `imports` {package: names}."""
@@ -105,7 +110,7 @@ def namespace(src):
         if fn is None:
             continue
         directive = src[fn.start_byte:fn.end_byte].decode("utf-8", "replace")
-        names = [n for key, v in _arg_values(src, node) if key is None and (n := _name_of(src, v))]
+        names = [plain(n) for key, v in _arg_values(src, node) if key is None and (n := _name_of(src, v))]
         if directive in ("export", "exportMethods", "exportClass", "exportClasses"):
             ns["exports"].update(names)
         elif directive == "import":
@@ -122,6 +127,8 @@ def read(tarball):
         file = root / "NAMESPACE"
         ns = namespace(file.read_bytes() if file.exists() else b"")
         rows = index_to_rows(build_index(root))
+        for row in (*rows["symbols"], *rows["occurrences"]):
+            row["name"] = plain(row["name"] or "")
         headers = hashlib.sha256()
         for f in sorted((root / "inst" / "include").rglob("*")):
             if f.is_file() and not f.is_symlink():

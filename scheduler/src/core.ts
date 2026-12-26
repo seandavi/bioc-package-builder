@@ -10,7 +10,7 @@ import {
   type GithubJob, type Job, type Mode, type Reason, type Stream, type Verdict,
 } from "./decide.ts";
 import { migrate, type Sql, type Value } from "./schema.ts";
-import { NoSuchRepository, isPackageName, parseBranchHeads, parseFeed, parseManifest, parseVersions } from "./sources.ts";
+import { NoSuchRepository, isPackageName, parseBranchHeads, parseFeed, parseManifest, parsePredictions, type Predictions, parseVersions } from "./sources.ts";
 
 export const REPO = "seandavi/bioc-package-builder";
 const WORKFLOW = "build-package.yml";
@@ -57,8 +57,10 @@ const REBUILDS_EVERY = 5 * MINUTE;
 /** Most builds of one commit for its dependencies' sake: a bound in case they never stop changing. */
 export const REBUILDS_PER_COMMIT = 5;
 
-/** Most builds queued in 24 hours because of a prediction. The rest of the list waits, for as long as the log keeps it there. */
+/** Most builds started in 24 hours because of a prediction. The rest of the list waits, for as long as the log keeps it there. */
 export const PREDICTED_PER_DAY = 20;
+/** The log lists a prediction for 7 days. One older than this is from a list that is no longer brought up to date. */
+const PREDICTED_FOR = 8 * DAY;
 
 /** By hand first, then new commits, then what repeats a commit (a dependency's new version, a new epoch); oldest first in each. */
 const QUEUE_ORDER = "reason <> 'manual', reason <> 'commit', queued_at";
@@ -603,7 +605,7 @@ export class SchedulerCore {
   }
 
   /** Take the only automatic build (or would-build record, or build after one failed run) there is for a key. False if it is gone. */
-  private claim(key: Pick<Attempt, "package" | "branch" | "sha" | "epoch">, claim: "auto" | "would" | `after ${string}` | `predicted ${string}`): boolean {
+  private claim(key: Pick<Attempt, "package" | "branch" | "sha" | "epoch">, claim: "auto" | "would" | `after ${string}`): boolean {
     return this.sql("INSERT INTO build_keys VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING claim",
       key.package, key.branch, key.sha, key.epoch, claim, this.deps.now()).length === 1;
   }
@@ -639,40 +641,50 @@ export class SchedulerCore {
     if (failures.length) throw new Error(failures.join("; "));
   }
 
-  /**
-   * Build a package that a dependency's new version probably broke, to find out: once for each such version, and not if
-   * its last build failed, or if it was built since the prediction. The key is taken here and not when it is sent: if the
-   * branch moves on first, the new commit's build finds out as well.
-   */
+  /** Read what is predicted to be broken, and queue a build of each to find out. The last list read stands until a new one comes. */
   private async checkPredictions() {
     const settings = this.settings;
     if (settings.mode !== "live") return;
     const failures: string[] = [];
     for (const stream of STREAMS) {
-      let builds: { package: string; at: string; because: { package: string; version: string } }[];
+      const url = `${PREDICTED}/${settings.versions[stream]}.json`;
       try {
-        builds = JSON.parse(await this.text(`${PREDICTED}/${settings.versions[stream]}.json`)).builds;
-        if (!Array.isArray(builds)) throw new Error("the list of predictions has no builds");
+        const res = await this.deps.fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30 * SECOND) });
+        if (!res.ok && res.status !== 404) throw new Error(`${url} answered ${res.status}`);
+        this.put(`predicted_${stream}`, res.ok ? parsePredictions(await res.text()) : {}); // 404: none for this version yet
       } catch (e) {
         failures.push(errorText(e));
-        continue;
       }
-      const branch = this.branch(stream);
-      for (const b of builds) {
-        const today = this.sql("SELECT count(*) AS n FROM build_keys WHERE claim LIKE 'predicted %' AND at > ?", this.deps.now() - DAY)[0]!.n;
-        if (today >= PREDICTED_PER_DAY) return;
-        const at = Date.parse(b.at);
-        const head = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", b.package, branch)[0]?.sha as string | undefined;
-        if (!head || Number.isNaN(at) || !this.builds(b.package)) continue;
-        if (this.sql("SELECT 1 FROM attempts WHERE package = ? AND branch = ? AND state NOT IN ('finished', 'superseded')", b.package, branch).length) continue;
-        const last = this.lastSent(b.package, branch);
-        if (last?.sha === head && (isFailed(last) || last.dispatched_at! >= at)) continue;
-        const about = { package: b.package, stream, branch, sha: head, epoch: settings.epoch[stream], reason: "predicted", signal: "prediction" } as const;
-        const why = `${b.because.package} ${b.because.version}`.slice(0, 200);
-        if (this.claim(about, `predicted ${why}`)) this.enqueue(about, why);
+      const branch = this.branch(stream, settings);
+      for (const pkg of Object.keys(this.get<Predictions>(`predicted_${stream}`) ?? {})) {
+        const why = this.predicted(pkg, stream);
+        const sha = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", pkg, branch)[0]?.sha as string | undefined;
+        if (!why || !sha || !this.builds(pkg)) continue;
+        if (this.sql("SELECT 1 FROM attempts WHERE package = ? AND branch = ? AND state = 'queued'", pkg, branch).length) continue;
+        // No more in the queue than may start today: what waits is chosen from the list of the day.
+        if (this.predictedToday() + this.sql("SELECT count(*) AS n FROM attempts WHERE state = 'queued' AND reason = 'predicted'")[0]!.n >= PREDICTED_PER_DAY) break;
+        this.enqueue({ package: pkg, stream, branch, sha, epoch: settings.epoch[stream], reason: "predicted", signal: "prediction" }, why);
       }
     }
     if (failures.length) throw new Error(failures.join("; "));
+  }
+
+  /**
+   * What probably broke a package, if a build would tell. Not when one was sent since the prediction, whatever for, so
+   * each prediction starts one build at most; nor when the last build of this commit failed, or is not judged yet.
+   */
+  private predicted(pkg: string, stream: Stream): string | null {
+    const found = this.get<Predictions>(`predicted_${stream}`)?.[pkg];
+    if (!found || found.at < this.deps.now() - PREDICTED_FOR) return null;
+    const branch = this.branch(stream);
+    const last = this.lastSent(pkg, branch);
+    if (!last) return found.why;
+    if (last.state !== "finished" || last.verdict === null || last.dispatched_at! >= found.at) return null;
+    const head = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", pkg, branch)[0]?.sha;
+    return isFailed(last) && last.sha === head ? null : found.why;
+  }
+  private predictedToday(): number {
+    return this.sql("SELECT count(*) AS n FROM attempts WHERE reason = 'predicted' AND dispatched_at > ?", this.deps.now() - DAY)[0]!.n;
   }
 
   /** The newest build of a package and branch that is more than an entry in the queue. */
@@ -730,6 +742,7 @@ export class SchedulerCore {
     return (this.sql(
       `SELECT * FROM attempts q WHERE state = 'queued' AND coalesce(next_check, 0) <= ? ${paused ? "AND reason = 'manual'" : ""}
          AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.package = q.package AND a.branch = q.branch AND a.state IN ('dispatching', 'review', 'running'))
+         ${this.predictedToday() >= PREDICTED_PER_DAY ? "AND reason <> 'predicted'" : ""}
        ORDER BY ${QUEUE_ORDER} LIMIT 1`, this.deps.now())[0] as Attempt) ?? null;
   }
 
@@ -774,8 +787,9 @@ export class SchedulerCore {
     // One for a dependency repeats the build that failed, which may have been run again and passed since.
     const failed = att.reason === "dependency" ? this.lastSent(att.package, att.branch) : undefined;
     if (att.reason === "dependency" && !(failed && isFailed(failed) && failed.sha === att.sha)) return this.supersede(att, "the build it was to repeat is not a failed one now");
-    // One for a prediction took its key when it was queued.
+    // One for a prediction takes no key: that it was sent is what keeps another from being sent.
     const predicted = att.reason === "predicted";
+    if (predicted && !this.predicted(att.package, att.stream)) return this.supersede(att, "no longer predicted to be broken, or built since");
     const claim = failed ? (`after ${buildId(failed)}` as const) : "auto";
     const claimed = !predicted && this.claim(att, claim);
     if (!claimed && !predicted && att.reason !== "manual") return this.supersede(att, "this commit was already sent once");

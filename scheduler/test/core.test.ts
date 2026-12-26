@@ -81,7 +81,10 @@ class World {
       return new Response(`${pkt("# service=git-upload-pack\n")}0000${body}`, { headers: { "content-type": "application/x-git-upload-pack-advertisement" } });
     }
     if (url.includes("/api/v1/rebuilds/")) return this.registryDown ? new Response("", { status: 503 }) : Response.json({ builds: this.rebuilds[url.split("/").pop()!] ?? [] });
-    if (url.includes("/evidence/rebuilds/")) return Response.json({ builds: this.predicted[url.split("/").pop()!.replace(".json", "")] ?? [] });
+    if (url.includes("/evidence/rebuilds/")) {
+      const builds = this.predicted[url.split("/").pop()!.replace(".json", "")];
+      return builds ? Response.json({ builds }) : new Response("", { status: 404 });
+    }
     if (url.startsWith("https://registry.")) {
       const status = this.receipts[url.split("/").pop()!];
       return status ? Response.json({ status }) : new Response("no", { status: 404 });
@@ -1333,17 +1336,54 @@ test("a package that a dependency's new version probably broke is built once for
   assert.equal(w.runs.length, 2);
 });
 
-test("a prediction's build that GitHub refuses waits, and the commit's own key is not touched", async () => {
+test("a prediction's build that GitHub refuses waits, and no key is touched", async () => {
   const w = await live();
   w.onDispatch = () => Response.json({ message: "no" }, { status: 403 });
   w.predicted["3.25"] = [{ package: "limma", at: new Date(w.now).toISOString(), because: { package: "S4Arrays", version: "2" } }];
   w.db.prepare("INSERT INTO build_keys VALUES ('limma', 'devel', ?, 1, 'auto', 0)").run(sha("a"));
   await w.pass(6 * MINUTE);
   assert.equal(w.attempts().at(-1).state, "queued");
-  assert.equal(w.db.prepare("SELECT count(*) AS n FROM build_keys WHERE claim = 'auto' AND package = 'limma'").get()!.n, 1);
+  assert.equal(w.db.prepare("SELECT count(*) AS n FROM build_keys WHERE package = 'limma'").get()!.n, 1);
   w.onDispatch = (inputs) => Response.json({ workflow_run_id: w.start(inputs.run_id).id });
   await w.pass(HOUR);
   assert.equal(w.runs.length, 1);
+});
+
+test("a prediction is checked again when its build is sent, and waits for the last build's result", async () => {
+  const w = await live();
+  const named = (at = w.now) => ({ package: "limma", at: new Date(at).toISOString(), because: { package: "S4Arrays", version: "2" } });
+  w.core.setSettings({ paused: true });
+  w.predicted["3.25"] = [named()];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "queued");
+  w.predicted["3.25"] = []; // the version was replaced
+  await w.pass(10 * MINUTE);
+  w.core.setSettings({ paused: false });
+  await w.pass(10 * MINUTE);
+  assert.equal(w.runs.length, 0);
+  assert.equal(w.attempts().at(-1).state, "superseded");
+
+  await w.core.buildNow("limma", "devel");
+  await w.pass(MINUTE);
+  w.predicted["3.25"] = [named(w.now + MINUTE)];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.runs.length, 1, "it is running");
+  w.githubDown = true; // finished, and not judged
+  w.finish(w.runs[0]!, "failure", ownError);
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().filter((a) => a.state === "queued").length, 0);
+  w.githubDown = false;
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1, "it had failed already");
+});
+
+test("one bad entry, a missing list or an old one stops nothing", async () => {
+  const w = await live();
+  const old = { package: "edgeR", at: new Date(w.now - 9 * 24 * HOUR).toISOString(), because: { package: "S4Arrays", version: "2" } };
+  w.predicted["3.25"] = [null, {}, { package: "../x", at: 1 }, { package: "limma", at: "soon" }, old, { ...old, package: "limma", at: new Date(w.now).toISOString() }];
+  await w.pass(10 * MINUTE);
+  assert.deepEqual(sent(w), ["limma a"]);
+  assert.ok(!w.core.snapshot().status.alerts.some((a: string) => a.includes("evidence")));
 });
 
 test("no more than so many builds a day for predictions", async () => {
@@ -1360,6 +1400,9 @@ test("no more than so many builds a day for predictions", async () => {
       for (const r of w.runs) if (r.status !== "completed") w.finish(r, "success");
     }
   };
+  w.core.setSettings({ max_active: 0 }); // two days' worth must not pile up and start together
+  await go(30 * HOUR);
+  w.core.setSettings({ max_active: 20 });
   await go(20 * HOUR);
   assert.equal(w.runs.length - before, PREDICTED_PER_DAY);
   await go(8 * HOUR);

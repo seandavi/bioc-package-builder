@@ -26,8 +26,6 @@ const SCHEMA = [
   // At most one automatic build of a key, ever: the primary key is what enforces it. claim: auto,
   // written with the state "dispatching", or would (a dry run's would-build). And at most one after each failed run
   // for a dependency's new version, with the claim "after <run id>-<run attempt>", written like auto.
-  // And at most one for each version of a dependency that was predicted to break it: "predicted <package> <version>",
-  // written when it is queued.
   `CREATE TABLE IF NOT EXISTS build_keys (package TEXT, branch TEXT, sha TEXT, epoch INTEGER, claim TEXT, at INTEGER NOT NULL,
      PRIMARY KEY (package, branch, sha, epoch, claim)) WITHOUT ROWID`,
   // One row per build. state: queued -> dispatching -> running -> finished, or superseded; from

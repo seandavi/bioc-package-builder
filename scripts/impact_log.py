@@ -40,9 +40,15 @@ def log(api, evidence, out, versions, run_url="", budget=BUDGET):
         # All of Bioconductor first: those predictions start builds
         for cran, bioc in [(False, b) for b in versions] + [(True, b) for b in versions]:
             candidates = api.packages(api.CANDIDATES.format(bioc))
-            records = api.packages(api.CRAN) if cran else candidates
-            if not candidates or not records:
-                raise SystemExit(f"no packages for {bioc}")
+            if not candidates:
+                raise SystemExit(f"no candidates for {bioc}")
+            try:
+                records = api.packages(api.CRAN) if cran else candidates
+            except Exception:
+                records = {}
+            if not records:  # Bioconductor's predictions are not lost for it, and CRAN's next version is compared with the same one
+                print("::warning::CRAN's list of packages could not be read")
+                continue
             needed = set().union(*(api.dependencies(r, (*api.HARD, "Suggests")) for r in candidates.values()))
             if cran:  # a package that is in both is Bioconductor's
                 records = {p: r for p, r in records.items() if p in needed and p not in candidates}

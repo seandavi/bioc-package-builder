@@ -28,8 +28,8 @@ builds nothing.
     the package's last build, it was judged *failed*, and the commit is still the branch's head: once
     after each failed run, and 5 times per commit at most. A package that did not fail is rebuilt only for a prediction:
   - **A package that a dependency's new version probably broke is built** to find out. Every 5 minutes the scheduler reads the
-    [list](https://github.com/seandavi/bioc-package-builder/tree/evidence/rebuilds) that `api-impact-log.yml` writes ([README](../README.md#the-log)). It starts one build for each
-    such version, 20 in 24 hours at most, and none if the package's last build failed already or began after the prediction.
+    [list](https://github.com/seandavi/bioc-package-builder/tree/evidence/rebuilds) that `api-impact-log.yml` writes ([README](../README.md#the-log)). It starts
+    20 such builds in 24 hours at most, and none if the package's last build failed already or was sent after the prediction, whatever it was for.
   - What is queued is dropped when the head, the epoch, the release branch, the manifest or the skip list changes.
     A manual build that has not started follows the branch to the newer commit.
 - **Dispatches** `build-package.yml` on `main`, only in live mode, for every
