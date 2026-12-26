@@ -290,7 +290,7 @@ def impact(package, bioc, old="", new="", cran=False):
 def main():
     if sys.argv[1:2] == ["log"]:
         import impact_log
-        return impact_log.main(sys.modules[__name__], *sys.argv[2:4], os.environ.get("RUN_URL", ""))
+        return impact_log.main(sys.modules[__name__], os.environ.get("RUN_URL", ""), *sys.argv[2:])
     env = {k: os.environ.get(k, "").strip() for k in ("PACKAGE", "BIOC_VERSION", "OLD", "NEW")}
     for key, pattern in (("PACKAGE", PACKAGE), ("BIOC_VERSION", BIOC), ("OLD", VERSION), ("NEW", VERSION)):
         if not (pattern.fullmatch(env[key]) or (key in ("OLD", "NEW") and not env[key])):

@@ -122,6 +122,7 @@ def test():
         assert impact_log.log(api_impact, ev, out, ["3.25"]) == 0 and (out / "new.ndjson").read_text() == ""
         now = read("seen/3.25.json")
         assert now["Core"] == "1.1.0" and len(now) == 20
+        assert impact_log.log(api_impact, ev, out, ["3.25"], cran=True) == 0
         assert read("seen/cran-3.25.json") == {"FromCran": "2.0"}  # not what nobody uses, nor what Bioconductor has itself
         before = {**now, "Core": "1.0.0", "Unrelated": "0.9.0", "Provider": "0.9.0"}
         del before["Below"]
@@ -130,22 +131,13 @@ def test():
         assert impact_log.log(api_impact, ev, out, ["3.25"], "url", budget=-1) == 2  # no time: they wait, and are still due
         assert read("seen/3.25.json") == {**now, "Core": "1.0.0", "Provider": "0.9.0"}
         assert impact_log.log(api_impact, ev, out, ["3.25"], "url") == 0
-        core, provider, cran = map(json.loads, (out / "new.ndjson").read_text().splitlines())
+        core, provider = map(json.loads, (out / "new.ndjson").read_text().splitlines())
+        assert impact_log.log(api_impact, ev, tmp / "cran-out", ["3.25"], "url", cran=True) == 0
+        cran = json.loads((tmp / "cran-out/new.ndjson").read_text())
         assert core["run"] == "url" and core["at"] and core["affected"] == r["affected"] and core["old"]["version"] == "1.0.0"
         assert provider["package"] == "Provider" and "0.9.0 is in none of" in provider["error"]
         assert (cran["package"], cran["origin"], len(cran["affected"])) == ("FromCran", "cran", 1)
-        assert read("seen/3.25.json") == now and read("seen/cran-3.25.json") == {"FromCran": "2.0"}
-
-        # CRAN cannot be read: Bioconductor's part is still written, and CRAN's is left for the next time
-        def down(repo, packages=api_impact.packages):
-            if repo == api_impact.CRAN:
-                raise OSError
-            return packages(repo)
-        ok, api_impact.packages = api_impact.packages, down
-        assert impact_log.log(api_impact, ev, tmp / "out2", ["3.25"]) == 0
-        api_impact.packages = ok
-        assert (tmp / "out2/seen/3.25.json").exists() and not (tmp / "out2/seen/cran-3.25.json").exists()
-        assert len((tmp / "out2/new.ndjson").read_text().splitlines()) == 2
+        assert read("seen/3.25.json") == now and json.loads((tmp / "cran-out/seen/cran-3.25.json").read_text()) == {"FromCran": "2.0"}
 
         # what is worth a build: found surely enough, from a Bioconductor package, recent, and still the newest version
         both = {**core, "origin": "cran"}  # even if a candidate has that name and version
