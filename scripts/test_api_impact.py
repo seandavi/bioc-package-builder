@@ -35,7 +35,7 @@ def repository(root, packages):
     (root / "PACKAGES").write_text("\n".join(index))
 
 
-CODE = "gone <- function(x) x\nkept <- function(x, n = 1) x\nt <- function(x) x\n"
+CODE = "hidden <- function(x) x\ngone <- function(x) x\nkept <- function(x, n = 1) x\nt <- function(x) x\n"
 D = {"Imports": "Core (>= 1.0),\n    methods"}
 
 def test():
@@ -61,7 +61,9 @@ def test():
             ("Provider", "1.0.0", {}, "export(gone)", "gone <- function(x) x\n"),
             ("Arguments", "1.0.0", D, "importFrom(Core, kept)", "f <- function(x) kept(x, 2)\n"),
             ("Compiled", "1.0.0", {"LinkingTo": "Core"}, "", "f <- function() 1\n"),
-            ("Untouched", "1.0.0", D, "importFrom(Core, fresh)", "f <- function() fresh()\n"),
+            ("Reaches", "1.0.0", D, "", "f <- function(x) Core:::hidden(x)\n"),
+        ("SameHidden", "1.0.0", D, "import(Core)", "hidden <- function(x) x\nf <- function(x) hidden(x)\n"),
+        ("Untouched", "1.0.0", D, "importFrom(Core, fresh)", "f <- function() fresh()\n"),
             ("NoFile", "1.0.0", D, "", None),
             ("Below", "1.0.0", {"Imports": "ImportsUnused"}, "", "f <- function() 1\n"),
             ("Below2", "1.0.0", {"Imports": "Below"}, "", "f <- function() 1\n"),
@@ -78,14 +80,15 @@ def test():
             "Qualified": {"use": ["gone"]},
             "Whole": {"use": ["gone"], "base": ["t"]},
             "Attached": {"use": ["gone"]},
-            "Arguments": {"arguments": ["kept"]},
+            "Reaches": {"internal": ["hidden"]},
+        "Arguments": {"arguments": ["kept"]},
             "Compiled": {"headers": ["inst/include"]},
         }, found
         assert [a["package"] for a in r["affected"] if not a["hard"]] == ["Qualified"]
         assert r["downstream"] == ["Below", "Below2"]
-        assert list(r["not_read"]) == ["NoFile"] and r["dependents"] == 12
+        assert list(r["not_read"]) == ["NoFile"] and r["dependents"] == 14
         text = api_impact.summary(r)
-        assert "**7 of 12 packages" in text and "Could not be read, so not checked:** `NoFile`" in text
+        assert "**8 of 14 packages" in text and "Could not be read, so not checked:** `NoFile`" in text
 
         for args, why in ((("Core", "3.25", "1.1.0"), "Nothing to compare"), (("Nope", "3.25"), "is not in"), (("Below", "3.25"), "is not published")):
             try:

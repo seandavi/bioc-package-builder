@@ -54,6 +54,7 @@ R_NAMES = set(Path(__file__).with_name("r_names.txt").read_text().splitlines())
 LEVELS = {
     "import": "Its NAMESPACE imports a name that is gone, so it should fail to install",
     "use": "Its R code uses a name that is gone",
+    "internal": "Its R code reaches for an internal name (`:::`) that is gone",
     "base": "It uses a name that is gone and that R also has, so it now gets R's own, which may behave differently",
     "headers": "It compiles against C or C++ headers that changed",
     "arguments": "It calls a function whose arguments changed, which may be harmless",
@@ -139,6 +140,7 @@ def compare(old, new):
     return {
         "removed": sorted(old["exports"] - new["exports"]),
         "added": sorted(new["exports"] - old["exports"]),
+        "internals": sorted(old["own"] - new["own"] - old["exports"] - new["exports"]),  # gone, and never exported
         "arguments": [{"name": n, "old": a[n], "new": b[n]} for n in sorted(both & a.keys() & b.keys()) if a[n] != b[n]],
         "headers": old["headers"] != new["headers"],
     }
@@ -166,6 +168,7 @@ def findings(package, change, dep, record, exports_of):
     found = {
         "import": gone,
         "use": use,
+        "internal": {n for p, n in dep["uses"] if p == package} & set(change["internals"]),
         "base": base,
         "headers": {"inst/include"} if change["headers"] and package in dependencies(record, ["LinkingTo"]) else set(),
         "arguments": set().union(*used({c["name"] for c in change["arguments"]})),
