@@ -245,6 +245,21 @@ The job runs no package code, has a read-only token and no secrets. scip-r is pi
 and its test, and everything else in `scripts/api_impact.py.lock`; after changing the pin, run `uv lock --script scripts/api_impact.py`.
 `scripts/r_names.txt` is what R 4.6.2 attaches by itself.
 
+### The log
+
+`api-impact-log.yml` does this every hour for each new version among the registry's candidates, release and devel, that
+another package depends on. It compares with the version that was the candidate before. Each gets a line in
+`predictions/<year>-<month>.ndjson` on the branch [`evidence`](https://github.com/seandavi/bioc-package-builder/tree/evidence).
+
+- **It is written before the outcome is known**, so that the predictions can be judged later. Lines are only ever added, and the
+  commit gives the time.
+- **An update that is predicted to break nothing has a line too** (`affected` is empty), so misses can be counted as well as hits.
+  One that could not be compared has an `error`.
+- It holds no outcomes. Those are in the registry, which keeps the build records of every builder.
+- A run stops after 20 minutes; what is left waits for the next one. After a Bioconductor release that takes many runs.
+
+The job that reads package source has a read-only token. A second one, which reads none, checks that it got JSON and commits it.
+
 ## Use
 
 ```sh
