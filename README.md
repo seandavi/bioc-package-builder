@@ -247,7 +247,7 @@ and its test, and everything else in `scripts/api_impact.py.lock`; after changin
 
 ### The log
 
-`api-impact-log.yml` does this every hour, for release and devel, for each new version of a package that a Bioconductor package
+`api-impact-log.yml`, which the scheduler starts, does this every hour, for release and devel, for each new version of a package that a Bioconductor package
 depends on: among the registry's candidates, and on CRAN (`origin`). It compares with the version seen before. Each gets a line in
 `predictions/<year>-<month>.ndjson` on the branch [`evidence`](https://github.com/seandavi/bioc-package-builder/tree/evidence).
 

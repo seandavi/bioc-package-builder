@@ -43,6 +43,7 @@ builds nothing.
     for that package and branch until a person resolves it (below). Because it may be running, it
     keeps its slot until then, so a few of these stop all building: look at them soon. A run that
     shows up within a day is picked up.
+- **Starts `api-impact-log.yml`** every hour in live mode, because GitHub's own schedule runs hours late. It does not follow that run.
 - **Follows** runs through GitHub webhooks, and asks GitHub about a run it has not heard of for 10
   minutes. Only runs of that workflow, dispatched on `main`, are taken for its own. A run that has
   ended frees its slot at once. If someone re-runs it on GitHub, the same build is updated. When
