@@ -214,6 +214,36 @@ code could make its job report `OK`. The same goes for the exact R version withi
 inside a binary, and for a job's word on which source package it was given. That can misreport only the
 package itself.
 
+## What a new version breaks
+
+`api-impact.yml` predicts which packages a new version of one package breaks, without building any:
+
+```sh
+just impact DelayedArray                 # the newest candidate against the published version, 3.25
+just impact DelayedArray 3.25 0.39.8     # against a version you name, if a repository still has it
+```
+
+It compares what the two versions export with [scip-r](https://github.com/seandavi/scip-r), then reads the source of
+every package that depends on it directly (`Suggests` included). The run's summary lists, surest first:
+
+| `found` | Meaning |
+|---|---|
+| `import` | Its `NAMESPACE` imports a name that is gone, so it should fail to install. Whatever needs it is in `downstream` |
+| `use` | Its R code uses a name that is gone |
+| `base` | The same, for a name R also has: it now gets R's own |
+| `headers` | It has the package in `LinkingTo`, and `inst/include` changed |
+| `arguments` | It calls a function whose arguments changed, which may be harmless |
+
+Artifact `impact` has the same as JSON, with the address and sha256 of both versions.
+
+**It is a report.** Nothing goes to the registry, and the scheduler neither starts nor follows these runs. **A package it
+does not list can still break**: it does not see changed behavior, S4 methods, slots or classes that changed but are still
+exported, or code outside `R/` (tests, vignettes, examples). Packages it could not read are named in the summary.
+
+The job runs no package code, has a read-only token and no secrets. scip-r is pinned by commit in `scripts/api_impact.py`
+and its test, and everything else in `scripts/api_impact.py.lock`; after changing the pin, run `uv lock --script scripts/api_impact.py`.
+`scripts/r_names.txt` is what R 4.6.2 attaches by itself.
+
 ## Use
 
 ```sh

@@ -1,0 +1,103 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["scip-r"]
+#
+# [tool.uv.sources]
+# scip-r = { git = "https://github.com/seandavi/scip-r", rev = "1845b4cba92186e1f02e309f32b7f94d50485aa3" }
+# ///
+"""uv run scripts/test_api_impact.py: api_impact.py on repositories of small packages in a local directory."""
+import io
+import tarfile
+import tempfile
+from pathlib import Path
+
+import api_impact
+
+# the test runs what the script pins
+pin = lambda f: [l for l in Path(__file__).with_name(f).read_text().splitlines() if l.startswith("# scip-r =")]
+assert pin("api_impact.py") == pin("test_api_impact.py")
+
+
+def repository(root, packages):
+    """packages: (name, version, DESCRIPTION fields, NAMESPACE, R code, other files)"""
+    root.mkdir(parents=True)
+    index = []
+    for name, version, fields, ns, r, *more in packages:
+        desc = "".join(f"{k}: {v}\n" for k, v in {"Package": name, "Version": version, **fields}.items())
+        index.append(desc)
+        if r is None:  # listed, but its file is missing
+            continue
+        with tarfile.open(root / f"{name}_{version}.tar.gz", "w:gz") as t:
+            for path, text in {"DESCRIPTION": desc, "NAMESPACE": ns, "R/a.R": r, **(more[0] if more else {})}.items():
+                info = tarfile.TarInfo(f"{name}/{path}")
+                info.size = len(text.encode())
+                t.addfile(info, io.BytesIO(text.encode()))
+    (root / "PACKAGES").write_text("\n".join(index))
+
+
+CODE = "gone <- function(x) x\nkept <- function(x, n = 1) x\nt <- function(x) x\n"
+D = {"Imports": "Core (>= 1.0),\n    methods"}
+
+def test():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        api_impact.CANDIDATES = f"file://{tmp}/candidates/{{}}"
+        api_impact.PUBLISHED = [f"file://{tmp}/registry/{{}}", f"file://{tmp}/published/{{}}"]
+        # a missing file: a URL answers 404, a file does not
+        real = api_impact.fetch
+        api_impact.fetch = lambda url: real(url) if Path(url.removeprefix("file://")).exists() else None
+
+        repository(tmp / "published/3.25", [("Core", "1.0.0", {}, "export(gone, kept, t)\nexportClasses(Old)", CODE, {"inst/include/a.h": "int a;"})])
+        repository(tmp / "candidates/3.25", [
+            ("Core", "1.1.0", {}, "export(kept, fresh)", "kept <- function(x, m, n = 1) x\nfresh <- function() 1\n", {"inst/include/a.h": "long a;"}),
+            ("ImportsUnused", "1.0.0", D, "importFrom(Core, gone)", "f <- function() 1\n"),
+            ("ImportsClass", "1.0.0", D, "if (TRUE) importClassesFrom(Core, Old)", "f <- function() 1\n"),
+            ("Qualified", "1.0.0", {"Suggests": "Core"}, "", "f <- function(x) Core::gone(x)\n"),
+            ("Whole", "1.0.0", D, "import(Core)", "f <- function(x) t(gone(x))\n"),
+            ("Attached", "1.0.0", {"Depends": "R (>= 4.0), Core"}, "", "f <- function(x) gone(x)\n"),
+            ("OwnName", "1.0.0", D, "import(Core)", "gone <- function(x) x\nf <- function(x) gone(x)\n"),
+            ("OtherName", "1.0.0", D, "import(Core)\nimportFrom(Provider, gone)", "f <- function(x) gone(x)\n"),
+            ("OtherWhole", "1.0.0", D, "import(Core)\nimport(Provider)", "f <- function(x) gone(x)\n"),
+            ("Provider", "1.0.0", {}, "export(gone)", "gone <- function(x) x\n"),
+            ("Arguments", "1.0.0", D, "importFrom(Core, kept)", "f <- function(x) kept(x, 2)\n"),
+            ("Compiled", "1.0.0", {"LinkingTo": "Core"}, "", "f <- function() 1\n"),
+            ("Untouched", "1.0.0", D, "importFrom(Core, fresh)", "f <- function() fresh()\n"),
+            ("NoFile", "1.0.0", D, "", None),
+            ("Below", "1.0.0", {"Imports": "ImportsUnused"}, "", "f <- function() 1\n"),
+            ("Below2", "1.0.0", {"Imports": "Below"}, "", "f <- function() 1\n"),
+            ("Unrelated", "1.0.0", {"Imports": "CoreTools"}, "", "f <- function() 1\n"),
+        ])
+        r = api_impact.impact("Core", "3.25")
+        assert (r["old"]["version"], r["new"]["version"]) == ("1.0.0", "1.1.0")
+        assert r["change"]["removed"] == ["Old", "gone", "t"] and r["change"]["added"] == ["fresh"] and r["change"]["headers"]
+        assert r["change"]["arguments"] == [{"name": "kept", "old": "kept(x, n = 1)", "new": "kept(x, m, n = 1)"}]
+        found = {a["package"]: a["found"] for a in r["affected"]}
+        assert found == {
+            "ImportsUnused": {"import": ["gone"]},
+            "ImportsClass": {"import": ["Old"]},
+            "Qualified": {"use": ["gone"]},
+            "Whole": {"use": ["gone"], "base": ["t"]},
+            "Attached": {"use": ["gone"]},
+            "Arguments": {"arguments": ["kept"]},
+            "Compiled": {"headers": ["inst/include"]},
+        }, found
+        assert [a["package"] for a in r["affected"] if not a["hard"]] == ["Qualified"]
+        assert r["downstream"] == ["Below", "Below2"]
+        assert list(r["not_read"]) == ["NoFile"] and r["dependents"] == 12
+        text = api_impact.summary(r)
+        assert "**7 of 12 packages" in text and "Could not be read, so not checked:** `NoFile`" in text
+
+        for args, why in ((("Core", "3.25", "1.1.0"), "Nothing to compare"), (("Nope", "3.25"), "is not in"), (("Below", "3.25"), "is not published")):
+            try:
+                api_impact.impact(*args)
+            except SystemExit as e:
+                assert why in str(e), e
+            else:
+                raise AssertionError(args)
+
+    assert api_impact.code("a|`b`\n<c>") == "`a\\|'b' <c>`"
+    print("ok")
+
+
+if __name__ == "__main__":  # the worker processes import this file
+    test()
