@@ -1160,6 +1160,7 @@ test("history is bounded by age and count; the keys that prevent repeated builds
   w.finish(w.runs[0]!, "failure", ownError);
   await w.pass(5 * MINUTE);
   w.db.exec("BEGIN");
+  w.db.prepare("UPDATE attempts SET dispatched_at = ? WHERE package = 'limma'").run(w.now - 9 * 24 * HOUR); // what was sent lately stays
   const attempt = w.db.prepare("INSERT INTO attempts (id, package, stream, branch, sha, epoch, reason, state, queued_at) VALUES (?, 'x', 'devel', 'devel', 'x', 1, 'commit', 'superseded', ?)");
   for (let i = 0; i < KEEP_ROWS.attempts + 10; i++) attempt.run(`x${i}`, w.now + i);
   const job = w.db.prepare("INSERT INTO jobs VALUES (?, 5, 1, 'test', 'completed', 'success', 0, 0, 0, NULL, ?, NULL)");
