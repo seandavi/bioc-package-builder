@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Predict, as each new version arrives, what it breaks, and write that down before the builds tell.
 
-Usage: uv run --locked scripts/api_impact.py log EVIDENCE OUT
+Usage: uv run --locked scripts/api_impact.py log EVIDENCE OUT [cran]
+  cran      the CRAN packages that Bioconductor's depend on, and not the registry's candidates. A run of its own, so that
+            trouble with CRAN costs no other prediction
   EVIDENCE  a checkout of the branch `evidence`: seen/, what the last run saw, and predictions/
   OUT       directory for what is to be added to it:
               new.ndjson             a line per new version of a package that others depend on, also when it is predicted
@@ -32,27 +34,16 @@ def updates(seen, records):
     return sorted((p, seen[p], r["Version"]) for p, r in records.items() if p in seen and seen[p] != r["Version"])
 
 
-def log(api, evidence, out, versions, run_url="", budget=BUDGET):
+def log(api, evidence, out, versions, run_url="", budget=BUDGET, cran=False):
     """Returns how many updates wait for the next run."""
     end, waiting = time.monotonic() + budget, 0
     (out / "seen").mkdir(parents=True, exist_ok=True)
-    on_cran = None
     with open(out / "new.ndjson", "w") as lines:
-        # All of Bioconductor first: those predictions start builds
-        for cran, bioc in [(False, b) for b in versions] + [(True, b) for b in versions]:
+        for bioc in versions:
             candidates = api.packages(api.CANDIDATES.format(bioc))
-            if not candidates:
-                raise SystemExit(f"no candidates for {bioc}")
-            if cran and on_cran is None:  # asked for once, and not when the time is up
-                try:
-                    on_cran = api.packages(api.CRAN) if time.monotonic() < end else {}
-                except Exception:
-                    on_cran = {}
-                if not on_cran:  # Bioconductor's predictions are not lost for it, and CRAN's next version is compared with the same one
-                    print("::warning::CRAN's list of packages was not read")
-            records = on_cran if cran else candidates
-            if not records:
-                continue
+            records = api.packages(api.CRAN) if cran else candidates
+            if not candidates or not records:
+                raise SystemExit(f"no packages for {bioc}")
             needed = set().union(*(api.dependencies(r, (*api.HARD, "Suggests")) for r in candidates.values()))
             if cran:  # a package that is in both is Bioconductor's
                 records = {p: r for p, r in records.items() if p in needed and p not in candidates}
@@ -99,10 +90,11 @@ def rebuilds(api, evidence, out, versions, now=None):
         (out / "rebuilds" / f"{bioc}.json").write_text(json.dumps({"bioc_version": bioc, "builds": listed}, indent=1) + "\n")
 
 
-def main(api, evidence, out, run_url):
+def main(api, run_url, evidence, out, only=""):
     evidence, out, versions = Path(evidence), Path(out), sorted(b["bioc"] for b in resolve.BRANCHES.values())
-    waiting = log(api, evidence, out, versions, run_url)
-    rebuilds(api, evidence, out, versions)
+    waiting = log(api, evidence, out, versions, run_url, cran=only == "cran")
+    if only != "cran":
+        rebuilds(api, evidence, out, versions)
     if waiting:
         print(f"::notice::{waiting} updates wait for the next run")
     return 0
