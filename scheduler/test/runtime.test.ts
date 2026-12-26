@@ -43,7 +43,7 @@ const OUTSIDE = `http://127.0.0.1:${(outside.address() as AddressInfo).port}`;
 
 const server = createTestHarness({
   root,
-  workers: [{ config: { ...rawConfig, main: "test/runtime-worker.ts", vars: { GITHUB_WEBHOOK_SECRET: "s", ADMIN_KEY: "k", GITHUB_DISPATCH_TOKEN: "t", OUTSIDE } } }],
+  workers: [{ config: { ...rawConfig, main: "test/runtime-worker.ts", vars: { GITHUB_REPO: "o/builder", GITHUB_WEBHOOK_SECRET: "s", ADMIN_KEY: "k", GITHUB_DISPATCH_TOKEN: "t", OUTSIDE } } }],
 });
 let object: any;
 /** Another object. Asked for again after a crash, because a stub does not outlive one. */
@@ -168,7 +168,9 @@ test("webhook: unsigned and oversized bodies are refused, a signed one is taken"
   const large = () => new ReadableStream({ start(c) { for (let i = 0; i < 30; i++) c.enqueue(new Uint8Array(50_000)); c.close(); } }); // no Content-Length
   assert.equal((await send(large(), signed(""))).status, 413);
   assert.equal((await send(large())).status, 401, "not read at all");
-  const body = JSON.stringify({ repository: { full_name: "seandavi/bioc-package-builder" }, workflow_job: { id: 1, run_id: 2, run_attempt: 1, name: "build / source", status: "queued", conclusion: null, created_at: "2026-12-21T10:00:00Z" } });
+  const body = JSON.stringify({ repository: { full_name: "o/builder" }, workflow_job: { id: 1, run_id: 2, run_attempt: 1, name: "build / source", status: "queued", conclusion: null, created_at: "2026-12-21T10:00:00Z" } });
+  const other = body.replace("o/builder", "seandavi/bioc-package-builder");
+  assert.deepEqual(await (await send(other, signed(other))).json(), { ignored: "another repository" });
   assert.deepEqual(await (await send(body, signed(body))).json(), { ok: true });
   assert.deepEqual(await object.rows("SELECT queued_at FROM jobs WHERE job_id = 1"), [{ queued_at: Date.UTC(2026, 11, 21, 10) }]);
 });

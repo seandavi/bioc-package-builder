@@ -17,6 +17,7 @@ export function run(kind, receive) {
   const none = kind === "empty";
   const s = {
     status: {
+      repo: "seandavi/bioc-package-builder",
       mode: dry ? "dry-run" : "live", paused: false, max_active: 3, feed_every: 5 * MIN,
       streams: [{ stream: "devel", branch: "devel", version: "3.25", epoch: 1 }, { stream: "release", branch: "RELEASE_3_24", version: "3.24", epoch: 1 }],
       feed: ["devel", "release"].map((stream) => ({ stream, checked_at: t - 2 * MIN, changed_at: t - 9 * MIN })),

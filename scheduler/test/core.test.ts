@@ -51,6 +51,7 @@ class World {
       },
       now: () => this.now,
       skipList: options.skipList ?? [],
+      repo: "o/builder",
       githubToken: "token" in options ? options.token : "t",
     });
   }
@@ -1086,7 +1087,7 @@ test("GitHub's Retry-After and rate-limit headers stop all requests to it until 
     const answer = w.answer.bind(w);
     const asked: number[] = [];
     w.answer = (url, init) => {
-      if (!url.startsWith("https://api.github.com")) return answer(url, init);
+      if (!url.startsWith("https://api.github.com/repos/o/builder/actions/")) return answer(url, init);
       asked.push(w.now);
       return asked.length === 1 ? limit(w) : answer(url, init);
     };

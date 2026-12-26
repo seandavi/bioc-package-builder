@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono, type Context } from "hono";
 import skipList from "../skip-list.json";
-import { Refused, REPO, SchedulerCore } from "./core.ts";
+import { Refused, SchedulerCore } from "./core.ts";
 import { isPackageName } from "./sources.ts";
 import { clientKey, readLimited, validBearer, validSignature } from "./webhook.ts";
 
@@ -12,6 +12,8 @@ interface Env {
   PUBLIC_LIMIT: RateLimit;
   /** The same for all viewers together. */
   TOTAL_LIMIT: RateLimit;
+  /** The builder's repository, owner/name; in wrangler.jsonc. */
+  GITHUB_REPO: string;
   GITHUB_DISPATCH_TOKEN?: string;
   GITHUB_WEBHOOK_SECRET?: string;
   ADMIN_KEY?: string;
@@ -56,6 +58,7 @@ export class Scheduler extends DurableObject<Env> {
       fetch: (url, init) => fetch(url, init),
       now: () => Date.now(),
       skipList,
+      repo: env.GITHUB_REPO,
       githubToken: env.GITHUB_DISPATCH_TOKEN,
       changed: () => this.broadcast(),
     });
@@ -255,7 +258,7 @@ app.post("/github/webhook", async (c) => {
   } catch {
     return c.json({ error: "not JSON; set the webhook's content type to application/json" }, 400);
   }
-  if (payload.repository?.full_name !== REPO) return c.json({ ignored: "another repository" });
+  if (payload.repository?.full_name !== c.env.GITHUB_REPO) return c.json({ ignored: "another repository" });
   if (event === "workflow_run" && payload.workflow_run) {
     // The core decides whether the run is one of ours.
     const { id, path, event: trigger, head_branch, run_attempt, display_title, status, conclusion, created_at, run_started_at, updated_at } = payload.workflow_run;

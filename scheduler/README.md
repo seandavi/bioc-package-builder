@@ -160,4 +160,22 @@ function, a fetch and a clock (so the tests run it on `node:sqlite` without netw
    the same secret, events *Workflow runs* and *Workflow jobs*.
 5. `POST /admin/settings` with `{"mode": "live"}`.
 
+### Moving the builder
+
+`GITHUB_REPO` in `wrangler.jsonc` is the repository the scheduler starts builds in. To move it to another
+owner, under the same name:
+
+1. `POST /admin/settings` with `{"mode": "dry-run"}`, and wait until no run is left. A run that is still going
+   when the repository moves cannot deliver its build.
+2. Transfer the repository on GitHub. Its Actions history goes with it. Make sure that the new owner allows
+   Actions, that the environment `registry-push` is still there and still limited to `main`, and that the
+   repository variables (`REGISTRY_PUSH`, `REGISTRY`), if any, are set.
+3. Make a new `GITHUB_DISPATCH_TOKEN` (a fine-grained token belongs to one owner). Check that the webhook moved
+   with the repository, or add it again.
+4. Change `GITHUB_REPO`, and deploy.
+5. Start one build with `/admin/build` in live mode, with `"paused": true`, and see that it is delivered. Then unpause.
+
+The registry needs no change: it knows the repository by its number. Under a new *name* it is another builder
+to the registry, which has to list it first (`BUILDERS` in `src/record.ts` there).
+
 To stop everything, set the mode back to `dry-run`. Runs that already started go on.
