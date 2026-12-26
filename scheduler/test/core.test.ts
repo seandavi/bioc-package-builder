@@ -1365,7 +1365,8 @@ test("a prediction is checked again when its build is sent, and waits for the la
 
   await w.core.buildNow("limma", "devel");
   await w.pass(MINUTE);
-  w.predicted["3.25"] = [named(w.now + MINUTE)];
+  await w.pass(MINUTE);
+  w.predicted["3.25"] = [named()];
   await w.pass(10 * MINUTE);
   assert.equal(w.runs.length, 1, "it is running");
   w.githubDown = true; // finished, and not judged
@@ -1380,10 +1381,37 @@ test("a prediction is checked again when its build is sent, and waits for the la
 test("one bad entry, a missing list or an old one stops nothing", async () => {
   const w = await live();
   const old = { package: "edgeR", at: new Date(w.now - 9 * 24 * HOUR).toISOString(), because: { package: "S4Arrays", version: "2" } };
-  w.predicted["3.25"] = [null, {}, { package: "../x", at: 1 }, { package: "limma", at: "soon" }, old, { ...old, package: "limma", at: new Date(w.now).toISOString() }];
+  w.predicted["3.25"] = [null, {}, { package: "../x", at: 1 }, { package: "limma", at: "soon" }, { ...old, at: { toString: null } }, old, { ...old, package: "limma", at: new Date(w.now).toISOString() }];
   await w.pass(10 * MINUTE);
   assert.deepEqual(sent(w), ["limma a"]);
   assert.ok(!w.core.snapshot().status.alerts.some((a: string) => a.includes("evidence")));
+});
+
+test("a prediction from the future, or for the version before, starts nothing, and a withdrawn one leaves the queue", async () => {
+  const w = await live();
+  const named = (at: number) => ({ package: "limma", at: new Date(at).toISOString(), because: { package: "S4Arrays", version: "2" } });
+  w.predicted["3.25"] = [named(w.now + 24 * HOUR)];
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 0);
+  w.core.setSettings({ max_active: 0 });
+  w.predicted["3.25"] = [named(w.now)];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "queued");
+  w.gitBroken = () => true;
+  w.predicted["3.25"] = [];
+  await w.pass(10 * MINUTE);
+  assert.equal(w.attempts().at(-1).state, "superseded");
+});
+
+test("what was sent lately is not pruned, so that no prediction is built twice", async () => {
+  const w = await live();
+  w.predicted["3.25"] = [{ package: "limma", at: new Date(w.now).toISOString(), because: { package: "S4Arrays", version: "2" } }];
+  await w.pass(10 * MINUTE);
+  w.finish(w.runs[0]!, "success");
+  const add = w.db.prepare("INSERT INTO attempts (id, package, stream, branch, sha, epoch, reason, state, queued_at) VALUES (?, 'x', 'devel', 'devel', 'x', 1, 'commit', 'superseded', ?)");
+  for (let i = 0; i <= KEEP_ROWS.attempts; i++) add.run(`x${i}`, w.now + 1000);
+  await w.pass(26 * HOUR);
+  assert.equal(w.runs.length, 1);
 });
 
 test("no more than so many builds a day for predictions", async () => {

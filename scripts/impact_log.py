@@ -36,18 +36,22 @@ def log(api, evidence, out, versions, run_url="", budget=BUDGET):
     """Returns how many updates wait for the next run."""
     end, waiting = time.monotonic() + budget, 0
     (out / "seen").mkdir(parents=True, exist_ok=True)
+    on_cran = None
     with open(out / "new.ndjson", "w") as lines:
         # All of Bioconductor first: those predictions start builds
         for cran, bioc in [(False, b) for b in versions] + [(True, b) for b in versions]:
             candidates = api.packages(api.CANDIDATES.format(bioc))
             if not candidates:
                 raise SystemExit(f"no candidates for {bioc}")
-            try:
-                records = api.packages(api.CRAN) if cran else candidates
-            except Exception:
-                records = {}
-            if not records:  # Bioconductor's predictions are not lost for it, and CRAN's next version is compared with the same one
-                print("::warning::CRAN's list of packages could not be read")
+            if cran and on_cran is None:  # asked for once, and not when the time is up
+                try:
+                    on_cran = api.packages(api.CRAN) if time.monotonic() < end else {}
+                except Exception:
+                    on_cran = {}
+                if not on_cran:  # Bioconductor's predictions are not lost for it, and CRAN's next version is compared with the same one
+                    print("::warning::CRAN's list of packages was not read")
+            records = on_cran if cran else candidates
+            if not records:
                 continue
             needed = set().union(*(api.dependencies(r, (*api.HARD, "Suggests")) for r in candidates.values()))
             if cran:  # a package that is in both is Bioconductor's

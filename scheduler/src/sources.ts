@@ -57,7 +57,7 @@ export function parsePredictions(json: string): Predictions {
   if (!Array.isArray(builds)) throw new Error("the list of predictions has no builds");
   const found = new Map<string, { at: number; why: string }>();
   for (const b of builds) {
-    const at = Date.parse(b?.at);
+    const at = typeof b?.at === "string" ? Date.parse(b.at) : NaN;
     const { package: by, version } = b?.because ?? {};
     if (!isPackageName(b?.package) || Number.isNaN(at) || !isPackageName(by) || typeof version !== "string") continue;
     const known = found.get(b.package);

@@ -127,8 +127,8 @@ def test():
         del before["Below"]
         (ev / "seen/3.25.json").write_text(json.dumps(before))
         (ev / "seen/cran-3.25.json").write_text('{"FromCran": "1.0"}')
-        assert impact_log.log(api_impact, ev, out, ["3.25"], "url", budget=-1) == 3  # no time: they wait, and are still due
-        assert read("seen/3.25.json") == {**now, "Core": "1.0.0", "Provider": "0.9.0"} and read("seen/cran-3.25.json") == {"FromCran": "1.0"}
+        assert impact_log.log(api_impact, ev, out, ["3.25"], "url", budget=-1) == 2  # no time: they wait, and are still due
+        assert read("seen/3.25.json") == {**now, "Core": "1.0.0", "Provider": "0.9.0"}
         assert impact_log.log(api_impact, ev, out, ["3.25"], "url") == 0
         core, provider, cran = map(json.loads, (out / "new.ndjson").read_text().splitlines())
         assert core["run"] == "url" and core["at"] and core["affected"] == r["affected"] and core["old"]["version"] == "1.0.0"

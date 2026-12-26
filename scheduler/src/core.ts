@@ -61,6 +61,7 @@ export const REBUILDS_PER_COMMIT = 5;
 export const PREDICTED_PER_DAY = 20;
 /** The log lists a prediction for 7 days. One older than this is from a list that is no longer brought up to date. */
 const PREDICTED_FOR = 8 * DAY;
+const NOT_PREDICTED = "no longer predicted to be broken, or built since";
 
 /** By hand first, then new commits, then what repeats a commit (a dependency's new version, a new epoch); oldest first in each. */
 const QUEUE_ORDER = "reason <> 'manual', reason <> 'commit', queued_at";
@@ -337,7 +338,8 @@ export class SchedulerCore {
     };
     keep("decisions", KEEP_ROWS.decisions, "at");
     keep("commits", KEEP_ROWS.commits, "first_at");
-    keep("attempts", KEEP_ROWS.attempts, "queued_at", "state IN ('finished', 'superseded')");
+    // What was sent lately stays, however many rows there are: it is what limits the builds for predictions.
+    keep("attempts", KEEP_ROWS.attempts, "queued_at", `state IN ('finished', 'superseded') AND coalesce(dispatched_at, 0) < ${now - PREDICTED_FOR}`);
     // Jobs go with their attempt. One whose run was never ours is kept for two days, in case the run's own event is late.
     const orphan = "run_id NOT IN (SELECT run_id FROM attempts WHERE run_id IS NOT NULL)";
     this.sql(`DELETE FROM jobs WHERE ${orphan} AND seen_at < ?`, now - 2 * DAY);
@@ -651,12 +653,16 @@ export class SchedulerCore {
       try {
         const res = await this.deps.fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30 * SECOND) });
         if (!res.ok && res.status !== 404) throw new Error(`${url} answered ${res.status}`);
-        this.put(`predicted_${stream}`, res.ok ? parsePredictions(await res.text()) : {}); // 404: none for this version yet
+        this.put(`predicted_${settings.versions[stream]}`, res.ok ? parsePredictions(await res.text()) : {}); // 404: none for this version yet
       } catch (e) {
         failures.push(errorText(e));
       }
       const branch = this.branch(stream, settings);
-      for (const pkg of Object.keys(this.get<Predictions>(`predicted_${stream}`) ?? {})) {
+      // One that was withdrawn must not hold a place in the queue.
+      for (const att of this.sql("SELECT * FROM attempts WHERE state = 'queued' AND reason = 'predicted' AND stream = ?", stream) as unknown as Attempt[]) {
+        if (!this.predicted(att.package, stream)) this.supersede(att, NOT_PREDICTED);
+      }
+      for (const pkg of Object.keys(this.get<Predictions>(`predicted_${settings.versions[stream]}`) ?? {})) {
         const why = this.predicted(pkg, stream);
         const sha = this.sql("SELECT sha FROM heads WHERE package = ? AND branch = ?", pkg, branch)[0]?.sha as string | undefined;
         if (!why || !sha || !this.builds(pkg)) continue;
@@ -674,8 +680,9 @@ export class SchedulerCore {
    * each prediction starts one build at most; nor when the last build of this commit failed, or is not judged yet.
    */
   private predicted(pkg: string, stream: Stream): string | null {
-    const found = this.get<Predictions>(`predicted_${stream}`)?.[pkg];
-    if (!found || found.at < this.deps.now() - PREDICTED_FOR) return null;
+    const found = this.get<Predictions>(`predicted_${this.settings.versions[stream]}`)?.[pkg];
+    // One from the future would never count as tested.
+    if (!found || found.at < this.deps.now() - PREDICTED_FOR || found.at > this.deps.now()) return null;
     const branch = this.branch(stream);
     const last = this.lastSent(pkg, branch);
     if (!last) return found.why;
@@ -789,7 +796,7 @@ export class SchedulerCore {
     if (att.reason === "dependency" && !(failed && isFailed(failed) && failed.sha === att.sha)) return this.supersede(att, "the build it was to repeat is not a failed one now");
     // One for a prediction takes no key: that it was sent is what keeps another from being sent.
     const predicted = att.reason === "predicted";
-    if (predicted && !this.predicted(att.package, att.stream)) return this.supersede(att, "no longer predicted to be broken, or built since");
+    if (predicted && !this.predicted(att.package, att.stream)) return this.supersede(att, NOT_PREDICTED);
     const claim = failed ? (`after ${buildId(failed)}` as const) : "auto";
     const claimed = !predicted && this.claim(att, claim);
     if (!claimed && !predicted && att.reason !== "manual") return this.supersede(att, "this commit was already sent once");
