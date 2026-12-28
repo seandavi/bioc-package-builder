@@ -137,7 +137,7 @@
 "BiocFileCache": "3.5.0",
 "BiocGenerics": "0.61.1",
 "BiocHail": "1.15.0",
-"BiocHubsShiny": "1.15.0",
+"BiocHubsShiny": "1.15.1",
 "BiocIO": "1.25.0",
 "BiocMaintainerApp": "1.3.1",
 "BiocNeighbors": "2.9.1",

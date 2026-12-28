@@ -140,7 +140,7 @@
 "BiocFileCache": "3.4.0",
 "BiocGenerics": "0.60.1",
 "BiocHail": "1.14.0",
-"BiocHubsShiny": "1.14.0",
+"BiocHubsShiny": "1.14.1",
 "BiocIO": "1.24.0",
 "BiocMaintainerApp": "1.2.1",
 "BiocNeighbors": "2.8.0",
