@@ -138,6 +138,7 @@ jobs:
           SOURCEPKG: ${{ inputs.sourcepkg }}
         run: Rscript .builder/scripts/source_info.R "$PKGDIR" .deps "$SOURCEPKG"
       - name: "Get dependences"
+        id: deps
         uses: ./.builder/.github/actions/linux-deps
         timeout-minutes: 60
         env:
@@ -166,6 +167,9 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           FILE: ${{ steps.build.outcome == 'success' && inputs.sourcepkg || '' }}
           TARGET: ${{ steps.build.outcome == 'success' && 'source' || 'failure' }}
+      - name: "${{'R revision'}}: ${{ steps.deps.outputs.rrevision }}"
+        if: always()
+        run: echo "In the step's name, for record.py"
       - name: "${{'Conclude'}}: source: ${{ steps.info.outputs.rversion }}: ${{ steps.build.outcome == 'success' && 'OK' || 'ERROR' }}: ${{ steps.artifact.outputs.artifact-id }}"
         if: always()
         env:
@@ -244,6 +248,9 @@ jobs:
           FILE: ${{ steps.check.outputs.binarypkg }}
           CHECKSTATUS: ${{ steps.check.outputs.checkstatus }}
           TARGET: 'linux'
+      - name: "${{'R revision'}}: ${{ steps.deps.outputs.rrevision }}"
+        if: always()
+        run: echo "In the step's name, for record.py"
       - name: "${{'Conclude'}}: linux-${{ inputs.r }}-${{ matrix.arch }}: ${{ steps.deps.outputs.rversion }}: ${{ steps.check.outputs.checkstatus || 'FAIL' }}: ${{ steps.artifact.outputs.artifact-id }}"
         env:
           URL: ${{ steps.artifact.outputs.artifact-url }}
@@ -327,6 +334,9 @@ jobs:
           FILE: ${{ steps.check.outputs.binarypkg }}
           CHECKSTATUS: ${{ steps.check.outputs.checkstatus }}
           TARGET: windows
+      - name: "${{'R revision'}}: ${{ steps.deps.outputs.rrevision }}"
+        if: always()
+        run: echo "In the step's name, for record.py"
       - name: "${{'Conclude'}}: windows-${{ inputs.r }}-${{ matrix.arch }}: ${{ steps.deps.outputs.rversion }}: ${{ steps.check.outputs.checkstatus || 'FAIL' }}: ${{ steps.artifact.outputs.artifact-id }}"
         env:
           URL: ${{ steps.artifact.outputs.artifact-url }}
@@ -411,6 +421,9 @@ jobs:
           FILE: ${{ steps.check.outputs.binarypkg }}
           CHECKSTATUS: ${{ steps.check.outputs.checkstatus }}
           TARGET: macos
+      - name: "${{'R revision'}}: ${{ steps.deps.outputs.rrevision }}"
+        if: always()
+        run: echo "In the step's name, for record.py"
       - name: "${{'Conclude'}}: macos-${{ inputs.r }}-${{ matrix.arch }}: ${{ steps.deps.outputs.rversion }}: ${{ steps.check.outputs.checkstatus || 'FAIL' }}: ${{ steps.artifact.outputs.artifact-id }}"
         env:
           URL: ${{ steps.artifact.outputs.artifact-url }}
@@ -474,6 +487,9 @@ jobs:
           name: bioc-checks
           overwrite: true
           path: ${{ inputs.package }}.BiocCheck
+      - name: "${{'R revision'}}: ${{ steps.deps.outputs.rrevision }}"
+        if: always()
+        run: echo "In the step's name, for record.py"
       - name: "${{'Conclude'}}: bioc-checks: ${{ steps.deps.outputs.rversion }}: ${{ steps.check.outputs.checkstatus || 'FAIL' }}: ${{ steps.artifact.outputs.artifact-id }}"
         env:
           URL: ${{ steps.artifact.outputs.artifact-url }}

@@ -1,6 +1,8 @@
 # Local change: the registry's candidates come first. Not yet on Windows on ARM: the candidates
 # have no binaries for it (R-devel looks for them in bin/windows/clang-aarch64).
-source(file.path(dirname(sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE))), "candidates.R"))
+actions <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)))
+source(file.path(actions, "candidates.R"))
+source(file.path(actions, "environment.R"))
 arm_windows <- R.version$platform == "aarch64-w64-mingw32"
 if(!arm_windows) use_candidates()
 
@@ -18,6 +20,7 @@ write_output <- function(key, value){
   cat(paste0(key, '=', value, '\n'), file = Sys.getenv("GITHUB_OUTPUT"), append = TRUE)
 }
 write_output('rversion', getRversion())
+write_output('rrevision', R.version[['svn rev']]) # Local change
 
 # We install annotation packages one by one because they can be huge
 annotation <- row.names(available.packages(repos='https://bioconductor.org/packages/devel/data/annotation'))
@@ -127,6 +130,8 @@ if('cmdstanr' %in% pkg_deps){
   message("Package cmdstanr is a dependency. Installing cmdstan")
   try(cmdstanr::install_cmdstan(quiet = TRUE))
 }
+
+try(write_environment()) # Local change: a record of the job, never a reason for it to fail
 
 # Temp fixes for broken CRAN binaries
 #if(identical(.Platform$pkgType, 'mac.binary.big-sur-x86_64') && R.version$minor == '6.0'){

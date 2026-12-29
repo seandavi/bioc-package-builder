@@ -14,6 +14,8 @@ calls other actions by tag. Our changes, each marked `Local change` in the file:
 - downloads of a fixed version are checked against a sha256 by `download.sh`, also ours, and `rustup` is
   a fixed version; the branches for R versions we do not build on are gone;
 - `_R_INSTALL_TIME_PATCHES_` is not set (`windows-prep`): it applied patches from a plain http URL;
+- `getdeps.R` also reports R's revision and calls `environment.R`, which is ours, and `store-package` keeps
+  the file it writes;
 - file names reach the shell as environment variables, not pasted into the script.
 
 To see them all: `diff -r <upstream checkout> .github/actions`. To update, copy the new versions

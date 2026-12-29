@@ -61,6 +61,7 @@ runs:
         path: |
           ${{ inputs.FILE }}
           pkgdata.txt
+          environment.tsv
           build.log
           *.Rcheck/00install.out
           *.Rcheck/00check.log

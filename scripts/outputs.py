@@ -33,7 +33,7 @@ from pathlib import Path
 import record as shared
 from record import MAX_BYTES, Rejected, downloaded, fetch, gh, members, patiently
 
-CHECK = re.compile(r"00check\.log|00install\.out|00BiocCheck\.log|build\.log|.+\.(Rout|fail)", re.S)
+CHECK = re.compile(r"00check\.log|00install\.out|00BiocCheck\.log|build\.log|environment\.tsv|.+\.(Rout|fail)", re.S)
 LOG_GZIPPED = 50_000_000  # bytes of a gzipped log; the registry's limits, this one and the next two
 CHECK_TEXT = 16_000_000  # of a job's check output, as JSON
 CHECK_FILE = 4_000_000  # of one file in it
