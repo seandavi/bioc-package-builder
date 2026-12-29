@@ -27,7 +27,13 @@ runs:
       id: check
       shell: bash
       run: |
+        sysctl hw.memsize hw.ncpu vm.swapusage
+        ( while sleep 60; do echo "@@ $(date -u +%T) $(sysctl -n vm.swapusage) | $(uptime | sed 's/.*load/load/')"; vm_stat | grep -E 'free|compressor|Swapouts|Pageouts' | tr '\n' ' '; echo; ps -Ao pid,rss,%cpu,etime,comm | sort -k2 -nr | head -5; ls -t *.Rcheck/*-Ex.Rout 2>/dev/null | head -1 | xargs grep '^> ### Name' 2>/dev/null | tail -1; done ) > monitor.txt 2>&1 &
+        MON=$!
         R CMD check "$SOURCEPKG" --library=mylib --install=check:install.log ${{inputs.checkargs}} || true
+        kill $MON || true
+        echo "::group::monitor"; cat monitor.txt; echo "::endgroup::"
+        echo "::group::timings"; sort -k3 -t"$(printf '\t')" -nr *.Rcheck/*-Ex.timings | head -40; echo "::endgroup::"
         Rscript "${GITHUB_ACTION_PATH}/../results.R"
       env:
         SOURCEPKG: ${{inputs.sourcepkg}} # Local change: through env

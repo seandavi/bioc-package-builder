@@ -338,7 +338,7 @@ jobs:
     needs: [source]
     if: ${{ !cancelled() && !contains(inputs.skip, 'macos') && inputs.r == 'release' && needs.source.outputs.artifact }}
     runs-on: macos-${{ matrix.arch == 'x86_64' && '15-intel' || '15' }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     name: macos-${{ inputs.r }}-${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -394,7 +394,7 @@ jobs:
       - name: "R CMD check"
         uses: ./.builder/.github/actions/macos-check
         id: check
-        timeout-minutes: 60
+        timeout-minutes: 125
         env:
           GITHUB_PAT: ${{secrets.GITHUB_TOKEN}}
         with:
