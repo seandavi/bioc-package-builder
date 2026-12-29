@@ -79,7 +79,7 @@ jobs:
       - id: image
         # The tag's per-arch digests, so the docker jobs run, and the record names, one exact image.
         # Fails unless there is a digest for both.
-        if: ${{ !contains(inputs.skip, 'docker') }}
+        if: ${{ vars.DOCKER_BUILDS == 'on' && !contains(inputs.skip, 'docker') }}
         env:
           TAG: ${{ steps.r.outputs.branch }}
         shell: bash  # explicit, for pipefail: the default shell has none
@@ -117,7 +117,9 @@ jobs:
     # ponytail: waits for every rubuild platform, since a caller can't need one job of a
     # reusable workflow; split rubuild's source job out if the wait matters.
     needs: [resolve, build]
-    if: ${{ !cancelled() && needs.build.outputs.artifact && !contains(inputs.skip, 'docker') }}
+    # Off unless the repository variable DOCKER_BUILDS is `on` (README, "Jobs"). Not the input `skip`: the
+    # registry neither publishes a build that skipped something nor builds others against it.
+    if: ${{ vars.DOCKER_BUILDS == 'on' && !cancelled() && needs.build.outputs.artifact && !contains(inputs.skip, 'docker') }}
     uses: ./.github/workflows/docker.yml
     with:
       tag: ${{ needs.resolve.outputs.branch }}

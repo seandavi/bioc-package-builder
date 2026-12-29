@@ -38,7 +38,7 @@ map a job to a platform by that prefix. A skipped matrix job keeps its unexpande
 | `build / windows-<r>-<arch>` | The same on Windows |
 | `build / macos-release-<arch>` | The same on macOS, release only |
 | `build / bioc-checks` | BiocCheck; advisory, so it can fail in a run that passes |
-| `docker / docker-<tag>-<arch>` | Linux binary built in `bioconductor/bioconductor_docker` |
+| `docker / docker-<tag>-<arch>` | Linux binary built in `bioconductor/bioconductor_docker`; off by default |
 | `summary` | Writes the build record; collects the jobs' logs and check output |
 | `push` | Sends the build, then the logs and check output, to the registry |
 
@@ -47,7 +47,10 @@ map a job to a platform by that prefix. A skipped matrix job keeps its unexpande
 on macOS; the docker jobs always run both. Verdicts are `OK`, `NOTE`, `WARNING`, `ERROR`,
 `FAILURE` or `FAIL`: a job can end green with a `WARNING`.
 
-The docker binaries are what Bioconductor's container-binaries repository serves.
+The docker jobs run only while the repository variable `DOCKER_BUILDS` is `on`
+(`gh variable set DOCKER_BUILDS --body on`). The registry keeps their binaries as evidence and publishes none
+of them, so a build without them counts as complete. The input `skip` is different: the registry neither
+publishes a build that skipped something nor uses it as a dependency of others.
 
 ## Versions
 
@@ -77,7 +80,7 @@ macOS.
 - `ghcr.io/r-universe-org/base-image` is pinned by digest in `scripts/resolve.py`, so R on Linux
   changes only when someone changes it there. To update, take the
   new digest from `docker buildx imagetools inspect ghcr.io/r-universe-org/base-image:devel`.
-- `bioconductor_docker` is resolved from its tag to per-arch digests when the run starts, and `resolve`
+- With the docker jobs on, `bioconductor_docker` is resolved from its tag to per-arch digests when the run starts, and `resolve`
   fails unless it gets both. If its Ubuntu release is not the one in the table, the docker job fails.
 - Release R for Windows and macOS, and the tools the Windows and macOS jobs download (Rtools for
   arm64, rustup, XQuartz, gfortran, the CRAN libraries, Pandoc, JAGS, Go, and Quarto on macOS), are
