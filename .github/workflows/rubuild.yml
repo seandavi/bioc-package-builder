@@ -389,8 +389,6 @@ jobs:
           sourcepkg: source-package/${{ inputs.sourcepkg }}
       # ponytail: r-universe's runners have no LaTeX, so PDF vignettes/tests fail; TinyTeX
       # for every package costs ~1 min, gate it on the package's needs if that adds up.
-      - name: "Install TinyTeX"
-        uses: r-lib/actions/setup-tinytex@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
       - name: "R CMD check"
         uses: ./.builder/.github/actions/macos-check
         id: check
