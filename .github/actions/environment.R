@@ -11,7 +11,9 @@ write_environment <- function(file = 'environment.tsv'){
     built = c(R.version$platform, pkgs$Built), repository = c(R.version.string, pkgs$Repository),
     sha = c(R.version[['svn rev']], pkgs$RemoteSha), stringsAsFactors = FALSE)
   out[] <- lapply(out, function(x) gsub('[[:space:]]+', ' ', x))
-  write.table(out, file, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
+  con <- file(file, 'wb') # so that lines end the same on Windows
+  write.table(out, con, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
+  close(con)
   cat('::group::Installed packages (environment.tsv)\n')
   writeLines(readLines(file))
   cat('::endgroup::\n')
