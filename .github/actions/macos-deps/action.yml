@@ -8,6 +8,9 @@ outputs:
   rversion:
     description: 'Version of R'
     value: ${{steps.getdeps.outputs.rversion}}
+  rrevision: # Local change
+    description: 'Subversion revision of R'
+    value: ${{steps.getdeps.outputs.rrevision}}
 
 runs:
   using: "composite"

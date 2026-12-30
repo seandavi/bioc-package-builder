@@ -126,7 +126,7 @@ which [rewrites the package](https://seandavi.github.io/bioc-infrastructure/r-un
 
 Every run, failed ones included, ends with `record.json` (artifact `record`): build record v2
 ([bioc-infrastructure#288](https://github.com/seandavi/bioc-infrastructure/issues/288)). It names
-the commit built, every job with its config, R version, image and verdict, and every package file
+the commit built, every job with its config, R version, Subversion revision of R (`r_revision`), image and verdict, and every package file
 with its artifact, the artifact's id and the file's sha256. Each binary also names the source package
 its job was given, by artifact id and sha256. `scripts/record.py` writes it.
 
@@ -170,8 +170,13 @@ artifact `outputs`:
 
 - `<job id>.log.gz`: the job's log;
 - `<job id>.check.gz`: a JSON object, file name to text, of the `00check.log`, `00install.out`,
-  `*.Rout`, `*.fail`, `00BiocCheck.log` and `build.log` in the job's artifact. A job with none has no
+  `*.Rout`, `*.fail`, `00BiocCheck.log`, `build.log` and `environment.tsv` in the job's artifact. A job with none has no
   such file.
+
+`environment.tsv` lists what the job built with: R, then each installed package with its version, the R it was
+built under, its repository and, from r-universe, its commit. `.github/actions/environment.R` writes it before
+the package's own code runs, and prints it too: a job whose package does not build has no artifact, only a
+log. The `docker` jobs have neither this nor `r_revision`.
 
 Longer text loses its middle, and a line in it says how many bytes. The limits are 50 MB for a gzipped log
 (and 250 MB before gzip), 4 MB for a check file and 16 MB for all of a job's.

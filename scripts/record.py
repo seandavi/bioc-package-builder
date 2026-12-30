@@ -19,7 +19,8 @@ R line, image, distribution) comes from its name and `resolved`, which package c
 and from an artifact comes one file, of one exact name, copied out of the zip without unpacking it.
 From the job itself come three claims, in its step "Conclude: {config}: {R version}: {verdict}:
 {artifact id}" (r-universe's convention, docker.yml's too): the R version and the artifact id are
-checked here, the verdict cannot be. A step "Source: {artifact id}: {sha256}", named by the workflow,
+checked here, the verdict cannot be. A step "R revision: {number}" says which R that was, for people:
+it is null when the job does not say, and nothing depends on it. A step "Source: {artifact id}: {sha256}", named by the workflow,
 says which source package the job was given. All must have been given `source`, and the file read here
 must be that too, so a re-run never pairs a binary with a source package it was not built from.
 
@@ -42,6 +43,7 @@ from pathlib import Path
 
 CONCLUDE = re.compile(r"Conclude: (?P<config>[^:]+): (?P<r>\d+\.\d+\.\d+)?: "
                       r"(?P<verdict>OK|NOTE|WARNING|ERROR|FAILURE|FAIL): *(?P<artifact>\d*) *", re.A)
+REVISION = re.compile(r"R revision: (\d{1,9})", re.A)
 SOURCE = re.compile(r"Source: (?P<artifact>\d+): (?P<sha256>[0-9a-f]{64})", re.A)
 PACKAGE_FILE = re.compile(r"\.(tar\.\w+|tgz|zip)$", re.I)
 MAX_BYTES = 1 << 30  # of an artifact or a package file; the registry has its own, lower limit
@@ -92,6 +94,12 @@ def conclusion(job, want, r_line):
     if said["r"] and not said["r"].startswith(f"{r_line}."):
         raise Rejected(f"{job['name']}: ran R {said['r']}, not {r_line}")
     return said["r"], said["verdict"], said["artifact"] or None
+
+
+def revision(job):
+    """The Subversion revision of the R a job ran: R-devel has one version for a year. None if it does not say."""
+    said = [m[1] for s in job.get("steps") or [] if (m := REVISION.fullmatch(s["name"].strip()))]
+    return int(said[0]) if len(said) == 1 else None
 
 
 def given(job):
@@ -189,7 +197,8 @@ def record(ctx, attempts, artifacts, files, fetch):
             "job_id": j["id"], "name": j["name"], "conclusion": j.get("conclusion"), **origin,
             "started_at": j.get("started_at"), "completed_at": j.get("completed_at"),
             "runner": j.get("runner_name"), "labels": j.get("labels"), "image": want and want["image"],
-            "config": want and want["config"], "r_version": r_version, "verdict": verdict, "artifact": artifact,
+            "config": want and want["config"], "r_version": r_version,
+            "r_revision": revision(j) if want else None, "verdict": verdict, "artifact": artifact,
         })
         if not facts:
             continue

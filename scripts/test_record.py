@@ -116,6 +116,13 @@ assert all((b["source_artifact_id"], b["source_sha256"]) == (10, sha(b"source"))
 assert r["source"]["branch_head"] is True
 assert source["artifact"]["file"] == SOURCE and linux["artifact"]["sha256"] == sha(b"linux")
 
+# the revision of R, from the step's name; a job that says none, or something odd, still has its record
+for names, want in ((["R revision: 91183"], 91183), ([], None), (["R revision: "], None), (["R revision: x"], None),
+                    (["R revision: 1", "R revision: 2"], None)):
+    j = {**JOBS[2], "steps": [*JOBS[2]["steps"], *({"name": n} for n in names)]}
+    r, _ = run(change={3: j})
+    assert r["jobs"][2]["r_revision"] == want and r["jobs"][0]["r_revision"] is None, r["jobs"][2]
+
 # a failed source job makes a failed build's record; anything else without a source package makes none
 failed = job(2, "build / source", "source: 4.7.0: ERROR: 10", "failure")
 r, staged = run([JOBS[0], failed], {10: artifact(10, "package-source", {"build.log": b"x"})}, NO_SOURCE)
