@@ -18,16 +18,17 @@ import tempfile
 
 # One R version per Bioconductor branch. A branch that is not here is not built: a new release needs
 # its R version and images chosen by hand. `bioc`, its Bioconductor version, moves with a release: until it does,
-# devel's builds would use the release's candidates. Digests: README, "Versions".
-BASE = "ghcr.io/r-universe-org/base-image@sha256:"
+# devel's builds would use the release's candidates. `image` is a tag: build-package.yml looks up its digest once per run,
+# and refuses it unless it is still `ubuntu`, the release that `distro` names.
+BASE = "ghcr.io/r-universe-org/base-image:"
 BRANCHES = {
     "devel": {
-        "bioc": "3.25", "r": "devel", "r_line": "4.7", "universe": "bioc", "distro": "resolute",
-        "image": BASE + "0b63a8b894f552bde6c0628f8fbdf5065c45a2a1912a303cb9faad4269f492c6",  # R 4.7.0 devel
+        "bioc": "3.25", "r": "devel", "r_line": "4.7", "universe": "bioc", "distro": "resolute", "ubuntu": "26.04",
+        "image": BASE + "devel",
     },
     "RELEASE_3_24": {
-        "bioc": "3.24", "r": "release", "r_line": "4.6", "universe": "bioc-release", "distro": "resolute",
-        "image": BASE + "82430edf74f8a9bc1b4fe3041c22c5fcd5351ffa4c2ad1665c473205b3df3302",  # R 4.6.2
+        "bioc": "3.24", "r": "release", "r_line": "4.6", "universe": "bioc-release", "distro": "resolute", "ubuntu": "26.04",
+        "image": BASE + "release",
     },
 }
 

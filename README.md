@@ -77,9 +77,9 @@ macOS.
 
 - Actions are pinned by commit. r-universe's are copied into
   [`.github/actions`](.github/actions/README.md), with the actions they call pinned too.
-- `ghcr.io/r-universe-org/base-image` is pinned by digest in `scripts/resolve.py`, so R on Linux
-  changes only when someone changes it there. To update, take the
-  new digest from `docker buildx imagetools inspect ghcr.io/r-universe-org/base-image:devel`.
+- `ghcr.io/r-universe-org/base-image` is looked up by its tag, `devel` or `release`, when the run starts. All Linux
+  jobs of the run use the digest found then, so R on Linux is as new as r-universe's image, and the same within a run. `resolve`
+  fails when the image has moved to another Ubuntu release: change `distro` and `ubuntu` in `BRANCHES` then.
 - With the docker jobs on, `bioconductor_docker` is resolved from its tag to per-arch digests when the run starts, and `resolve`
   fails unless it gets both. If its Ubuntu release is not the one in the table, the docker job fails.
 - Release R for Windows and macOS, and the tools the Windows and macOS jobs download (Rtools for
@@ -91,7 +91,7 @@ What can still differ between two runs of the same commit:
 - the dependencies, from the registry's candidates, r-universe, CRAN and Bioconductor, BiocCheck among them, and `pak`, which the
   source job uses to look up system packages;
 - the system packages `apt-get` installs;
-- R-devel on Windows: the current daily build;
+- R on Linux, with r-universe's image, and R-devel on Windows, the current daily build. They are seldom the same revision;
 - Quarto on Windows (Chocolatey's current version), TinyTeX, and the latest Python 3.13;
 - the Rust toolchain, when a package has `rustup` fetch one;
 - what GitHub's runner images have installed, Rtools for x86_64 and Xcode among them;
