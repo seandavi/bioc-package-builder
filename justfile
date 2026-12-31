@@ -18,6 +18,10 @@ runs:
 fetch id:
     gh run download {{id}} --dir runs/{{id}}
 
+# What CI runs, for the scheduler (once first: cd scheduler && npm ci). The script tests are `just test`
+check:
+    cd scheduler && npm run typecheck && npm test && npm run check:deploy
+
 # Unit tests of the scripts
 test:
     python3 scripts/test_resolve.py
