@@ -9,6 +9,9 @@ finished build to the Bioconductor registry. Everything stays as run artifacts t
 `bioc-checks`, `record`, `receipt`, `outputs-receipt`). Two more, `delivery` and `outputs`, hold copies for
 the `push` job and are kept a day.
 
+**Have a package?** [Check it in your own repository](#check-your-own-package) with one workflow file.
+**Want to help?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## How it fits together
 
 The [scheduler](scheduler/README.md) notices a commit and starts a run of `build-package.yml`. The run
@@ -27,7 +30,11 @@ authentication with the registry, and the database schema.
 ## Check your own package
 
 Any public GitHub repository with an R package can run the same build and check on its own commits and pull
-requests, without a fork:
+requests, without a fork or any secrets:
+
+1. Add the file below to your repository as `.github/workflows/bioc-check.yml`, and change `branches` to yours.
+2. Push it, or open a pull request with it. The run is in your repository's Actions tab.
+3. If a job fails, open it to read the log. The full check output is in the run's `package-*` and `bioc-checks` artifacts.
 
 ```yaml
 # .github/workflows/bioc-check.yml
@@ -46,7 +53,18 @@ jobs:
       # skip: macos windows
       # subdir: path/to/package
       # universe: yours      # take dependencies from <yours>.r-universe.dev alone
+      # memory: 12g          # limit of each Linux container
 ```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `r` | `devel` | `devel` or `release`: the R version, and the Bioconductor version that goes with it ([Versions](#versions)) |
+| `subdir` | the top | Directory of the package in your repository |
+| `skip` | none | Any of `linux`, `windows` and `macos`. macOS runs for `release` only |
+| `universe` | Bioconductor's | r-universe to take the dependencies from, in place of the registry's candidates and Bioconductor's |
+| `memory` | `12g` | Memory limit of each Linux container |
+
+To check on both versions, add a second job with `r: release`.
 
 It runs in your repository, on its Actions minutes. The jobs are `resolve` and `build / *` of the
 [next section](#jobs), and their packages and check output are artifacts of your run. `main` moves with Bioconductor's releases;
@@ -340,3 +358,7 @@ input `memory` changes that for one run (`-f memory=28g`); on larger runners, ch
 r-universe, add `-f universe=<name>`.
 
 Tests: `just test`.
+
+## License
+
+[MIT](LICENSE). The actions copied from r-universe are by Jeroen Ooms, also under [MIT](.github/actions/LICENSE).
