@@ -85,6 +85,18 @@ with tempfile.TemporaryDirectory() as tmp:
         refused("subdir", repo, "devel", subdir=subdir)
     refused("universe", repo, "devel", universe="x.evil.example/")
 
+    # a chosen R version: any commit, as a pull request's, on no branch that is known here
+    git("checkout", "-q", "--detach")
+    loose = commit("Package: demo\nVersion: 1.2.5\n")
+    git("checkout", "-q", "devel")
+    refused("is not on branch", repo, loose, "devel")
+    for line, bioc, universe in (("devel", "3.25", "bioc"), ("release", "3.24", "bioc-release")):
+        r = resolve.resolve(repo, loose, r=line)
+        assert (r["sha"], r["version"], r["branch"], r["r"], r["bioc"], r["universe"]) == (loose, "1.2.5", "", line, bioc, universe)
+    refused("is not devel or release", repo, loose, r="4.6")
+    refused("commit 'devel' is not valid", repo, "devel", r="devel")
+    refused("cannot fetch", repo, "0" * 40, r="devel")
+
     # what it depends on: names alone, and nothing that is not one
     sha = commit("Package: demo\nVersion: 1.0\nDepends: R (>= 4.6), S4Arrays(>= 1.15.6),\n  methods\nImports: a.b, $(id), x y\nSuggests: S4Arrays, knitr\nEnhances: other\n")
     assert json.loads(resolve.resolve(repo, sha, "devel")["dependencies"]) == ["S4Arrays", "a.b", "knitr", "methods"]

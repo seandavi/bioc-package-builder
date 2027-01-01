@@ -24,6 +24,38 @@ pushes its finished build to the registry, which stores it and decides separatel
 [How packages are built and delivered](https://seandavi.github.io/bioc-infrastructure/build-system/index.html) has the rest: triggers, how a package gets in,
 authentication with the registry, and the database schema.
 
+## Check your own package
+
+Any public GitHub repository with an R package can run the same build and check on its own commits and pull
+requests, without a fork:
+
+```yaml
+# .github/workflows/bioc-check.yml
+name: Bioconductor check
+on:
+  push:
+    branches: [devel, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: seandavi/bioc-package-builder/.github/workflows/check-package.yml@main
+    with:
+      r: devel       # or release
+      # skip: macos windows
+      # subdir: path/to/package
+      # universe: yours      # take dependencies from <yours>.r-universe.dev alone
+```
+
+It runs in your repository, on its Actions minutes. The jobs are `resolve` and `build / *` of the
+[next section](#jobs), and their packages and check output are artifacts of your run. `main` moves with Bioconductor's releases;
+pin a commit instead to choose when to update.
+
+- **Nothing goes to the registry.** The workflow has no push job. [Trust](#trust) says what stops anyone who adds one.
+- A private repository does not work: the package is fetched without credentials.
+- A `WARNING` does not fail the run, and neither does BiocCheck. An `ERROR` does.
+
 ## Jobs
 
 Each job's name ends in its *config*, which is also what the build record calls it. A dashboard can
@@ -215,6 +247,10 @@ is that **one package cannot affect another package's build**. So:
   depends on them.
 - `push` gets those copies (artifacts `delivery` and `outputs`, by the ids `summary` gives), not the package
   jobs' artifacts.
+- Other repositories can call `check-package.yml`, which cannot push, and the registry does not rely on that. Its
+  allowlist names this repository, by name and id, and the token must be from `build-package.yml` on `main`, started by
+  `workflow_dispatch`, in the environment `registry-push`. GitHub writes those claims for the *calling*
+  repository, so a caller, a fork or a copy with its own push job gets a 403.
 - No job restores or saves a cache, since a package could change what a later build restores.
 
 What this does not check: **a verdict is the package job's own claim**, as it is on r-universe. Package

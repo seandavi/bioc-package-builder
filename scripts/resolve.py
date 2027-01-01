@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Decide what a run builds, before any package code runs.
 
-Usage: resolve.py, with the inputs in the environment: REPOSITORY, REF, BRANCH, SUBDIR, UNIVERSE.
+Usage: resolve.py, with the inputs in the environment: REPOSITORY, REF, BRANCH, SUBDIR, UNIVERSE, R.
 
 Writes step outputs to $GITHUB_OUTPUT: the exact commit, whether it is its branch's head now, the
 package's name and version from that commit's DESCRIPTION, and what its Bioconductor branch decides
 (BRANCHES). A commit that is not on the branch it is said to be on is refused. The later jobs and the
-record take these from here, never from a job that ran package code. DESCRIPTION is read as text out
-of git; nothing is checked out or run. Every value is validated, so it is safe in a file name.
+record take these from here, never from a job that ran package code. With R (`devel` or `release`), which only
+check-package.yml passes, REF is any commit, on whatever branch or pull request, and no branch is
+checked. DESCRIPTION is read as text out of git; nothing is checked out or run. Every value is
+validated, so it is safe in a file name.
 """
 import json
 import os
@@ -143,14 +145,20 @@ def package(url, sha, subdir):
             "ostype": valid("OS_type", OS_TYPE, d.get("OS_type", "")), "compiled": "yes" if compiled else ""}
 
 
-def resolve(url, ref, branch="", subdir="", universe=""):
+def resolve(url, ref, branch="", subdir="", universe="", r=""):
     valid("repository", URL, url)
     valid("subdir", SUBDIR, subdir)
     if universe:
         valid("universe", UNIVERSE, universe)
-    sha, branch, is_head = target(url, ref, branch)
+    if r:
+        chosen = next((b for b in BRANCHES.values() if b["r"] == r), None)
+        if not chosen:
+            raise Refused(f"r {r!r} is not devel or release")
+        sha, branch, is_head = ref, "", False
+    else:
+        sha, branch, is_head = target(url, ref, branch)
+        chosen = BRANCHES[branch]
     valid("commit", SHA, sha)
-    chosen = BRANCHES[branch]
     return {"sha": sha, "branch": branch, "branch_head": "true" if is_head else "false", **chosen,
             "universe": universe or chosen["universe"],
             # a run told to use another universe uses that alone
@@ -159,7 +167,7 @@ def resolve(url, ref, branch="", subdir="", universe=""):
 
 if __name__ == "__main__":
     try:
-        outputs = resolve(*(os.environ.get(k, "") for k in ("REPOSITORY", "REF", "BRANCH", "SUBDIR", "UNIVERSE")))
+        outputs = resolve(*(os.environ.get(k, "") for k in ("REPOSITORY", "REF", "BRANCH", "SUBDIR", "UNIVERSE", "R")))
     except Refused as e:
         sys.exit(f"::error::{e}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:

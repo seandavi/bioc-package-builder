@@ -8,6 +8,8 @@ copies of its actions, and pushes finished builds to the Bioconductor registry. 
 
 - `.github/workflows/build-package.yml`: the dispatched build. `rubuild.yml` and `docker.yml` are
   the reusable jobs it calls.
+- `.github/workflows/check-package.yml`: the same build for other repositories to call. Its inputs are a
+  public interface, and it must never push, write a record or have `id-token`.
 - `.github/actions/`: r-universe's actions, vendored; see its README for the local changes.
 - `.github/workflows/api-impact*.yml`: predict which packages a new version breaks.
 - `scripts/`: Python and shell behind the workflows, with `test_*.py` beside them.

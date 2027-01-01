@@ -1,0 +1,87 @@
+# Build and check the calling repository's package as build-package.yml would, and push nothing.
+# For other repositories: README, "Check your own package".
+#
+# It must never get a push job, a record or `id-token`: callers are not trusted. The registry refuses their
+# tokens anyway, since it accepts only this repository's build-package.yml (README, "Trust").
+name: Check package
+
+on:
+  workflow_call:
+    inputs:
+      r:
+        description: R and Bioconductor version, "devel" or "release"
+        type: string
+        default: devel
+      subdir:
+        description: Package subdirectory, if any
+        type: string
+        default: ''
+      skip:
+        description: Platforms to skip, e.g. "macos windows linux"
+        type: string
+        default: ''
+      universe:
+        description: r-universe the dependencies come from; empty picks Bioconductor's
+        type: string
+        default: ''
+      memory:
+        description: Memory limit of each Linux container, as Docker writes it
+        type: string
+        default: 12g
+
+# Whatever the caller's token may do, these jobs get no more than this.
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
+      package: ${{ steps.r.outputs.package }}
+      sourcepkg: ${{ steps.r.outputs.sourcepkg }}
+      ostype: ${{ steps.r.outputs.ostype }}
+      compiled: ${{ steps.r.outputs.compiled }}
+      universe: ${{ steps.r.outputs.universe }}
+      candidates: ${{ steps.r.outputs.candidates }}
+      image: ${{ steps.base.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ job.workflow_repository }}  # this one, not the caller's
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: r
+        env:
+          # The commit that started the run: for a pull request, its merge with the target branch
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          REF: ${{ github.sha }}
+          R: ${{ inputs.r || 'devel' }}
+          SUBDIR: ${{ inputs.subdir }}
+          UNIVERSE: ${{ inputs.universe }}
+        run: python3 -I scripts/resolve.py
+      - id: base
+        env:
+          IMAGE: ${{ steps.r.outputs.image }}
+          UBUNTU: ${{ steps.r.outputs.ubuntu }}
+        run: scripts/base_image.sh
+
+  build:
+    needs: resolve
+    uses: ./.github/workflows/rubuild.yml
+    with:
+      r: ${{ inputs.r || 'devel' }}
+      image: ${{ needs.resolve.outputs.image }}
+      repository: ${{ github.server_url }}/${{ github.repository }}
+      ref: ${{ needs.resolve.outputs.sha }}
+      package: ${{ needs.resolve.outputs.package }}
+      sourcepkg: ${{ needs.resolve.outputs.sourcepkg }}
+      ostype: ${{ needs.resolve.outputs.ostype }}
+      compiled: ${{ needs.resolve.outputs.compiled }}
+      subdir: ${{ inputs.subdir }}
+      skip: ${{ inputs.skip }}
+      memory: ${{ inputs.memory }}
+      candidates: ${{ needs.resolve.outputs.candidates }}
+      universe: ${{ needs.resolve.outputs.universe }}
