@@ -9,6 +9,9 @@ finished build to the Bioconductor registry. Everything stays as run artifacts t
 `bioc-checks`, `record`, `receipt`, `outputs-receipt`). Two more, `delivery` and `outputs`, hold copies for
 the `push` job and are kept a day.
 
+**Have a package?** [Check it in your own repository](#check-your-own-package) with one workflow file.
+**Want to help?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## How it fits together
 
 The [scheduler](scheduler/README.md) notices a commit and starts a run of `build-package.yml`. The run
@@ -23,6 +26,53 @@ pushes its finished build to the registry, which stores it and decides separatel
 
 [How packages are built and delivered](https://seandavi.github.io/bioc-infrastructure/build-system/index.html) has the rest: triggers, how a package gets in,
 authentication with the registry, and the database schema.
+
+## Check your own package
+
+Any public GitHub repository with an R package can run the same build and check on its own commits and pull
+requests, without a fork or any secrets:
+
+1. Add the file below to your repository as `.github/workflows/bioc-check.yml`, and change `branches` to yours.
+2. Push it, or open a pull request with it. The run is in your repository's Actions tab.
+3. If a job fails, open it to read the log. The full check output is in the run's `package-*` and `bioc-checks` artifacts.
+
+```yaml
+# .github/workflows/bioc-check.yml
+name: Bioconductor check
+on:
+  push:
+    branches: [devel, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: seandavi/bioc-package-builder/.github/workflows/check-package.yml@main
+    with:
+      r: devel       # or release
+      # skip: macos windows
+      # subdir: path/to/package
+      # universe: yours      # take dependencies from <yours>.r-universe.dev alone
+      # memory: 12g          # limit of each Linux container
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `r` | `devel` | `devel` or `release`: the R version, and the Bioconductor version that goes with it ([Versions](#versions)) |
+| `subdir` | the top | Directory of the package in your repository |
+| `skip` | none | Any of `linux`, `windows` and `macos`. macOS runs for `release` only |
+| `universe` | Bioconductor's | r-universe to take the dependencies from, in place of the registry's candidates and Bioconductor's |
+| `memory` | `12g` | Memory limit of each Linux container |
+
+To check on both versions, add a second job with `r: release`.
+
+It runs in your repository, on its Actions minutes. The jobs are `resolve` and `build / *` of the
+[next section](#jobs), and their packages and check output are artifacts of your run. `main` moves with Bioconductor's releases;
+pin a commit instead to choose when to update.
+
+- **Nothing goes to the registry.** The workflow has no push job. [Trust](#trust) says what stops anyone who adds one.
+- A private repository does not work: the package is fetched without credentials.
+- A `WARNING` does not fail the run, and neither does BiocCheck. An `ERROR` does.
 
 ## Jobs
 
@@ -215,6 +265,10 @@ is that **one package cannot affect another package's build**. So:
   depends on them.
 - `push` gets those copies (artifacts `delivery` and `outputs`, by the ids `summary` gives), not the package
   jobs' artifacts.
+- Other repositories can call `check-package.yml`, which cannot push, and the registry does not rely on that. Its
+  allowlist names this repository, by name and id, and the token must be from `build-package.yml` on `main`, started by
+  `workflow_dispatch`, in the environment `registry-push`. GitHub writes those claims for the *calling*
+  repository, so a caller, a fork or a copy with its own push job gets a 403.
 - No job restores or saves a cache, since a package could change what a later build restores.
 
 What this does not check: **a verdict is the package job's own claim**, as it is on r-universe. Package
@@ -304,3 +358,7 @@ input `memory` changes that for one run (`-f memory=28g`); on larger runners, ch
 r-universe, add `-f universe=<name>`.
 
 Tests: `just test`.
+
+## License
+
+[MIT](LICENSE). The actions copied from r-universe are by Jeroen Ooms, also under [MIT](.github/actions/LICENSE).
