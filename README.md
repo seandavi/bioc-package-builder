@@ -64,7 +64,8 @@ jobs:
 | `universe` | Bioconductor's | r-universe to take the dependencies from, in place of the registry's candidates and Bioconductor's |
 | `memory` | `12g` | Memory limit of each Linux container |
 
-To check on both versions, add a second job with `r: release`.
+To check on both versions, add a second workflow file with `r: release`. Call the workflow only once per run, not
+twice or in a matrix: the calls' artifacts have the same names and would replace each other.
 
 It runs in your repository, on its Actions minutes. The jobs are `resolve` and `build / *` of the
 [next section](#jobs), and their packages and check output are artifacts of your run. `main` moves with Bioconductor's releases;
