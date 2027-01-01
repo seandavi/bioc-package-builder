@@ -64,8 +64,67 @@ jobs:
 | `universe` | Bioconductor's | r-universe to take the dependencies from, in place of the registry's candidates and Bioconductor's |
 | `memory` | `12g` | Memory limit of each Linux container |
 
-To check on both versions, add a second workflow file with `r: release`. Call the workflow only once per run, not
-twice or in a matrix: the calls' artifacts have the same names and would replace each other.
+### Examples
+
+Each is a whole workflow file. Call the workflow only once per run, not twice or in a matrix: the calls'
+artifacts have the same names and would replace each other.
+
+**Both versions.** Keep the file above for devel, and add a second one for release. If you have a release branch,
+list that one here and only your devel branch in the other.
+
+```yaml
+# .github/workflows/bioc-check-release.yml
+name: Bioconductor check (release)
+on:
+  push:
+    branches: [devel, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: seandavi/bioc-package-builder/.github/workflows/check-package.yml@main
+    with:
+      r: release
+```
+
+**Linux only, on pull requests.** Fewer jobs, so a quicker answer. Remove `pull_request` from the file above, which then
+checks every platform after the merge.
+
+```yaml
+# .github/workflows/bioc-check-pr.yml
+name: Bioconductor check (pull request)
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: seandavi/bioc-package-builder/.github/workflows/check-package.yml@main
+    with:
+      r: devel
+      skip: macos windows
+```
+
+**Every week.** Finds what a change in a dependency broke, when your own code has not changed. It checks your default
+branch, and GitHub turns the schedule off after 60 days without activity in the repository.
+
+```yaml
+# .github/workflows/bioc-check-weekly.yml
+name: Bioconductor check (weekly)
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays, 06:17 UTC
+  workflow_dispatch:        # and a button to run it now
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: seandavi/bioc-package-builder/.github/workflows/check-package.yml@main
+    with:
+      r: devel
+```
+
+### What to expect
 
 It runs in your repository, on its Actions minutes. The jobs are `resolve` and `build / *` of the
 [next section](#jobs), and their packages and check output are artifacts of your run. `main` moves with Bioconductor's releases;
