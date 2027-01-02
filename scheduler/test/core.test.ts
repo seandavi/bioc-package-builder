@@ -1291,6 +1291,22 @@ test("a failed build is started again when the registry says a dependency has a 
   assert.notEqual(w.runs.at(-1), fresh);
 });
 
+test("a new BiocStyle alone starts no rebuild, and does not stand in the way of one for another dependency", async () => {
+  const w = await live();
+  w.devel.limma = sha("d");
+  await w.core.buildNow("limma", "devel");
+  await w.pass(MINUTE);
+  const failed = w.runs.at(-1)!;
+  w.finish(failed, "failure", ownError);
+  const named = (...because: string[]) => [{ package: "limma", commit: sha("d"), build_id: `${failed.id}-1`, because: because.map((p) => ({ package: p, version: "2.0" })) }];
+  w.rebuilds["3.25"] = named("BiocStyle");
+  await w.pass(HOUR);
+  assert.equal(w.runs.length, 1);
+  w.rebuilds["3.25"] = named("BiocStyle", "S4Arrays");
+  await w.pass(10 * MINUTE);
+  assert.deepEqual(sent(w), ["limma d", "limma d"]);
+});
+
 test("no rebuild of what passed, of a machine failure or in a dry run; a registry that is down stops nothing else", async () => {
   const w = await live();
   await w.core.buildNow("limma", "devel");

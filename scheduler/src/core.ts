@@ -55,6 +55,11 @@ const FEED_MISS_AFTER = HOUR;
 const REBUILDS_EVERY = 5 * MINUTE;
 /** Most builds of one commit for its dependencies' sake: a bound in case they never stop changing. */
 export const REBUILDS_PER_COMMIT = 5;
+/**
+ * A new version of one of these alone is no reason to build a failure again. Nearly every vignette uses BiocStyle, and its
+ * versions started 282 builds from 2026-12-26 to 2027-01-02: 14 passed, none of them visibly because of BiocStyle.
+ */
+const NO_REBUILD_FOR = new Set(["BiocStyle"]);
 
 /** Most builds started in 24 hours because of a prediction. The rest of the list waits, for as long as the log keeps it there. */
 export const PREDICTED_PER_DAY = 20;
@@ -634,6 +639,8 @@ export class SchedulerCore {
       }
       const branch = this.branch(stream);
       for (const b of builds) {
+        // Nothing is claimed, so a version of another dependency can still start this build later.
+        if (b.because.length && b.because.every((d) => NO_REBUILD_FOR.has(d.package))) continue;
         const last = this.lastSent(b.package, branch);
         if (!last || !isFailed(last) || buildId(last) !== b.build_id || last.sha !== b.commit || this.stale(last)) continue;
         if (this.sql("SELECT 1 FROM attempts WHERE package = ? AND branch = ? AND state = 'queued'", b.package, branch).length) continue;
