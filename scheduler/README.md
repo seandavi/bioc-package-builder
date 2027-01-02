@@ -26,7 +26,8 @@ builds nothing.
   - **A failed build is started again when a direct dependency has a new version** since it began. Every 5 minutes the
     scheduler reads the registry's [list of these](https://registry.bioconductor.org/api/v1/rebuilds/devel). It starts one only if that was
     the package's last build, it was judged *failed*, and the commit is still the branch's head: once
-    after each failed run, and 5 times per commit at most. A package that did not fail is rebuilt only for a prediction:
+    after each failed run, and 5 times per commit at most. A new BiocStyle alone starts none: nearly every package uses it, and it
+    hardly ever is why one failed. A package that did not fail is rebuilt only for a prediction:
   - **A package that a dependency's new version probably broke is built** to find out. Every 5 minutes the scheduler reads the
     [list](https://github.com/seandavi/bioc-package-builder/tree/evidence/rebuilds) that `api-impact-log.yml` writes ([README](../README.md#the-log)). It starts
     20 such builds in 24 hours at most, and none if the package's last build failed already or was sent after the prediction, whatever it was for.
